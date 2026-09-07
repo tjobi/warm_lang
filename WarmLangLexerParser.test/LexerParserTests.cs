@@ -1,10 +1,20 @@
 namespace WarmLangLexerParser.test;
-using WarmLangLexerParser.Read;
+using WarmLangUtility.Read;
+using WarmLangUtility.ErrorReporting;
 using System.Text;
 using static SyntaxToken;
 using static TokenKind;
-using WarmLangLexerParser.ErrorReporting;
-using WarmLangLexerParser.AST.TypeSyntax;
+using WarmLangLexerParser;
+using WarmLangAST.Typs;
+using WarmLangAST.Parsed;
+using WarmLangUtility;
+using WarmLangAST;
+using WarmLangAST.Parsed.NameAccess;
+using FluentAssertions.Data;
+using TypeSyntaxInt = WarmLangAST.Typs.TInt;
+using TypeSyntaxList = WarmLangAST.Typs.TList;
+using TypeSyntaxString = WarmLangAST.Typs.TString;
+using TypeSyntaxNode = WarmLangAST.Typs.Typ;
 
 public class LexerParserTests
 {
@@ -37,6 +47,11 @@ public class LexerParserTests
         var close = MakeToken(TBadToken, end);
         return new BlockStatement(open, statements.ToList(), close);
     }
+
+    private static LocatableName MakeName(string name, int line, int col) => new(name, new TextLocation(line, col, length: name.Length));
+    private static LocatableName MakeName(string name, TextLocation location) => new(name, location);
+
+    private static NameAccess MakeAccess(SyntaxToken token) => new(token.ToName());
 
     private BlockStatement MakeEntryBlock(string input, params StatementNode[] statements)
     => MakeEntryBlock(new TextLocation(1, 1), new TextLocation(1, input.Length + 1), statements);
@@ -87,7 +102,7 @@ x;
 
         var expectedRes = new List<SyntaxToken>()
         {
-            MakeToken(TInt,new TextLocation(1,1,length:3)),
+            MakeToken(TokenKind.TInt,new TextLocation(1,1,length:3)),
             MakeToken(TIdentifier,1, 5, "x"),
             MakeToken(TEqual,1,7),
             MakeToken(TConst,new TextLocation(1,9,length:2), intValue:25),
@@ -111,7 +126,7 @@ x;
         string input = "int x = 25;";
         var expectedRes = new List<SyntaxToken>()
         {
-            MakeToken(TInt,new TextLocation(1,1, length:3)),
+            MakeToken(TokenKind.TInt,new TextLocation(1,1, length:3)),
             MakeToken(TIdentifier,1,5, "x"),
             MakeToken(TEqual,1,7),
             MakeToken(TConst,new TextLocation(1,9,length:2),intValue:25),
@@ -132,7 +147,7 @@ x;
         string input = "int x = 25";
         var expectedTokens = new List<SyntaxToken>()
         {
-            MakeToken(TInt,new TextLocation(1,1,length:3)),
+            MakeToken(TokenKind.TInt,new TextLocation(1,1,length:3)),
             MakeToken(TIdentifier,1,5, "x"),
             MakeToken(TEqual,1,7),
             MakeToken(TConst,new TextLocation(1,9,length:2), intValue:25)
@@ -152,7 +167,7 @@ x;
         string input = "int x = yyyyyy";
         var expectedTokens = new List<SyntaxToken>()
         {
-            MakeToken(TInt,new TextLocation(1,1,length:3)),
+            MakeToken(TokenKind.TInt,new TextLocation(1,1,length:3)),
             MakeToken(TIdentifier,1,5, "x"),
             MakeToken(TEqual,1,7),
             MakeToken(TIdentifier,new TextLocation(1,9,length:6), "yyyyyy"),
@@ -186,7 +201,7 @@ x;
         string input = "int x = 5; x = 10;";
         var expected = new List<SyntaxToken>()
         {
-            MakeToken(TInt,new TextLocation(1,1,length:3)),
+            MakeToken(TokenKind.TInt,new TextLocation(1,1,length:3)),
             MakeToken(TIdentifier,1,5,"x"),
             MakeToken(TEqual,1,7),
             MakeToken(TConst,1,9, intValue:5),
@@ -210,14 +225,14 @@ x;
         string input = "int x = 5; x = 10;";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TypeSyntaxInt(new TextLocation(1, 1, length: 3)),
-                MakeToken(TIdentifier, new TextLocation(1, 5), "x"),
-                new ConstExpression(MakeToken(TConst, new TextLocation(1, 9), intValue: 5))),
+                new TInt(new TextLocation(1, 1, length: 3)),
+                Factory.Name("x", new TextLocation(1, 5)),
+                Factory.Integer(5, new TextLocation(1, 9))),
             new ExprStatement(
                 new AssignmentExpression(
-                    new NameAccess(MakeToken(TIdentifier, 1, 12, "x")),
-                    MakeToken(TEqual, 1, 14),
-                    new ConstExpression(MakeToken(TConst, new TextLocation(1, 16, length: 2), intValue: 10))
+                    new NameAccess(MakeName("x", 1, 12)),
+                    new Operator(OperatorKind.Assign, new TextLocation(1, 14)),
+                    new ConstExpression(new IntConstant(10, new TextLocation(1, 16, length: 2)))
                     )
             )
         );
@@ -232,13 +247,13 @@ x;
     public void TestLexerParserVariableAssignment2()
     {
         string input = "x = 10;";
-        var expectedNameToken = MakeToken(TIdentifier, 1, 1, "x");
-        ExpressionNode expectedExpr = new ConstExpression(MakeToken(TConst, new TextLocation(1, 5, length: 2), intValue: 10));
+        var expectedNameToken = MakeName("x", 1, 1);
+        ExpressionNode expectedExpr = Factory.Integer(10, new TextLocation(1, 5, length: 2));
         var expected = MakeRoot(
             new ExprStatement(
                 new AssignmentExpression(
                     new NameAccess(expectedNameToken),
-                    MakeToken(TEqual, new TextLocation(1, 3)),
+                    Factory.Operator(OperatorKind.Assign, new TextLocation(1, 3)),
                     expectedExpr)
             )
         );
@@ -316,13 +331,10 @@ x;
         var expected = MakeRoot(
             new IfStatement(
                 MakeToken(TIf, 1, 1),
-                new ConstExpression(MakeToken(TConst, 1, 4, intValue: 0)),
+                Factory.Integer(0, new TextLocation(1,4)),
                 new BlockStatement(
                     MakeToken(TCurLeft, 1, 6),
-                    new List<StatementNode>()
-                    {
-                        new ExprStatement(new ConstExpression(MakeToken(TConst,1,8, intValue:2))),
-                    },
+                    [ new ExprStatement(Factory.Integer(2, new TextLocation(1,8))), ],
                     MakeToken(TCurRight, 1, 11)
                 ),
                 null
@@ -347,7 +359,7 @@ x;
             MakeToken(TParLeft,1,11),
             MakeToken(TParRight,1,12),
             MakeToken(TCurLeft,1,13),
-            MakeToken(TInt,new TextLocation(1,15, length:3)),
+            MakeToken(TokenKind.TInt,new TextLocation(1,15, length:3)),
             MakeToken(TIdentifier,1,19, "x"),
             MakeToken(TEqual,1,21),
             MakeToken(TConst,new TextLocation(1,23, length:2),intValue:10),
@@ -371,18 +383,17 @@ x;
         var expected = MakeRoot(
             new FuncDeclaration(
                 MakeToken(TFunc, new TextLocation(1, 1, length: 8)),
-                MakeToken(TIdentifier, 1, 10, "f"),
-                new List<(TypeSyntaxNode, SyntaxToken)>(),
+                MakeName("f", 1, 10),
+                [],
                 new BlockStatement(MakeToken(TCurLeft, 1, 13),
-                new List<StatementNode>()
-                {
+                [
                     new VarDeclaration(
-                        new TypeSyntaxInt(new TextLocation(1,15,length:3)),
-                        MakeToken(TIdentifier,1,19, "x"),
-                        new ConstExpression(MakeToken(TConst,new TextLocation(1,23, length:2), intValue:10))
+                        new TInt(new TextLocation(1,15,length:3)),
+                        MakeName("x",1,19),
+                        Factory.Integer(10, new TextLocation(1,23, length:2))
                     ),
-                    new ExprStatement(new AccessExpression(new NameAccess(MakeToken(TIdentifier,1,27,"x"))))
-                },
+                    new ExprStatement(new AccessExpression(new NameAccess(MakeName("x",1,27))))
+                ],
                 MakeToken(TCurRight, 1, 30))
             )
         );
@@ -400,28 +411,27 @@ x;
         var expected = MakeRoot(
             new FuncDeclaration(
                 MakeToken(TFunc, 1, 1, 1, 9),
-                MakeToken(TIdentifier, 1, 10, "f"),
-                new List<(TypeSyntaxNode, SyntaxToken)>()
+                MakeName("f", 1, 10),
+                new List<(Typ, LocatableName)>()
                 {
-                    (new TypeSyntaxInt(new TextLocation(1,12,length:3)), MakeToken(TIdentifier,1,16,"y")),
-                    (new TypeSyntaxInt(new TextLocation(1,19,length:3)), MakeToken(TIdentifier,1,23,"z")),
-                    (new TypeSyntaxInt(new TextLocation(1,26,length:3)), MakeToken(TIdentifier,1,30,"l"))
+                    (new TInt(new TextLocation(1,12,length:3)), MakeName("y",1,16)),
+                    (new TInt(new TextLocation(1,19,length:3)), MakeName("z",1,23)),
+                    (new TInt(new TextLocation(1,26,length:3)), MakeName("l",1,30))
                 },
                 new BlockStatement(
                     MakeToken(TCurLeft, 1, 32),
-                    new List<StatementNode>()
-                    {
+                    [
                         new VarDeclaration(
-                            new TypeSyntaxInt(new TextLocation(1,34, length:3)),
-                            MakeToken(TIdentifier,1,38, "x"),
+                            new TInt(new TextLocation(1,34, length:3)),
+                            MakeName("x",1,38),
                             new ConstExpression(10, new TextLocation(1,42,1,44))
                         ),
                         new ExprStatement(new BinaryExpression(
-                            new AccessExpression(new NameAccess(MakeToken(TIdentifier,1,46,"x"))),
-                            MakeToken(TPlus, 1,48),
-                            new AccessExpression(new NameAccess(MakeToken(TIdentifier,1,50,"y")))
+                            new AccessExpression(new NameAccess(MakeName("x",1,46))),
+                            Factory.Operator(OperatorKind.Add, new TextLocation(1,48)),
+                            new AccessExpression(new NameAccess(MakeName("y",1,50)))
                         ))
-                    },
+                    ],
                     MakeToken(TCurRight, 1, 53))
             )
         );
@@ -439,7 +449,7 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new CallExpression(
-                    new NameAccess(MakeToken(TIdentifier, 1, 1, "f")),
+                    new NameAccess(MakeName("f", 1, 1)),
                     MakeToken(TParLeft, 1, 2),
                     new List<ExpressionNode>(),
                     MakeToken(TParRight, 1, 3))
@@ -459,17 +469,16 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new CallExpression(
-                    new NameAccess(MakeToken(TIdentifier, 1, 1, "f")),
+                    new NameAccess(MakeName("f",1, 1)),
                     MakeToken(TParLeft, 1, 2),
-                    new List<ExpressionNode>()
-                    {
+                    [
                         new BinaryExpression(
                             new ConstExpression(2, new TextLocation(1,3)),
-                            MakeToken(TPlus, 1,4),
+                            Factory.Operator(OperatorKind.Add, new TextLocation(1,4)),
                             new ConstExpression(5, new TextLocation(1,5))
                         ),
                         new ConstExpression(10, new TextLocation(1,7,1,9))
-                    },
+                    ],
                     MakeToken(TParRight, 1, 9))
             )
         );
@@ -488,10 +497,10 @@ x;
         var input = "int x = -1;";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TypeSyntaxInt(new TextLocation(1, 1, length: 3)),
-                MakeToken(TIdentifier, 1, 5, "x"),
+                new TInt(new TextLocation(1, 1, length: 3)),
+                MakeName("x", 1, 5),
                 new UnaryExpression(
-                    MakeToken(TMinus, 1, 9),
+                    Factory.Operator(OperatorKind.Sub, new TextLocation(1, 9)),
                     new ConstExpression(1, new TextLocation(1, 10)))
             )
         );
@@ -509,10 +518,11 @@ x;
         var input = "int x = - -1;";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TypeSyntaxInt(new TextLocation(1, 1, length: 3)),
-                MakeToken(TIdentifier, 1, 5, "x"),
-                new UnaryExpression(MakeToken(TMinus, 1, 9),
-                    new UnaryExpression(MakeToken(TMinus, 1, 11), new ConstExpression(1, new TextLocation(1, 12)))
+                new TInt(new TextLocation(1, 1, length: 3)),
+                MakeName("x", 1, 5),
+                new UnaryExpression(Factory.Operator(OperatorKind.Sub, new TextLocation(1, 9)),
+                    new UnaryExpression(Factory.Operator(OperatorKind.Sub, new TextLocation(1, 11)), 
+                                        Factory.Integer(1, new TextLocation(1, 12)))
                 )
             )
             );
@@ -530,10 +540,11 @@ x;
         var input = "int x = + + 1;";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TypeSyntaxInt(new TextLocation(1, 1, length: 3)),
-                MakeToken(TIdentifier, 1, 5, "x"),
-                new UnaryExpression(MakeToken(TPlus, 1, 9),
-                    new UnaryExpression(MakeToken(TPlus, 1, 11), new ConstExpression(1, new TextLocation(1, 13)))
+                new TInt(new TextLocation(1, 1, length: 3)),
+                MakeName("x", 1, 5),
+                new UnaryExpression(Factory.Operator(OperatorKind.Add, new TextLocation(1, 9)),
+                    new UnaryExpression(Factory.Operator(OperatorKind.Add, new TextLocation(1, 11)), 
+                                        Factory.Integer(1, new TextLocation(1, 13)))
                 )
             )
         );
@@ -553,7 +564,7 @@ x;
             new VarDeclaration(
                 new TypeSyntaxList(new TextLocation(1, 1, length: 5),
                     new TypeSyntaxInt(new TextLocation(1, 1, length: 3))),
-                MakeToken(TIdentifier, new TextLocation(1, 7, length: 2), "xs"),
+                MakeName("xs", new TextLocation(1, 7, length: 2)),
                 new ListInitExpression(
                     MakeToken(TBracketLeft, 1, 12),
                     new List<ExpressionNode>()
@@ -562,7 +573,7 @@ x;
                         new ConstExpression(2, new TextLocation(1,15)),
                         new BinaryExpression(
                             new ConstExpression(3, new TextLocation(1,17)),
-                            MakeToken(TPlus, 1,18),
+                            Factory.Operator(OperatorKind.Add, new TextLocation(1,18)),
                             new ConstExpression(5, new TextLocation(1,19))
                         )
                     },
@@ -584,7 +595,7 @@ x;
             new ExprStatement(
                 new AccessExpression(
                     new SubscriptAccess(
-                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 1, length: 2), "xs")),
+                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 1, length: 2), "xs").ToName()),
                         new ConstExpression(2, new TextLocation(1, 4))
                     )
                 )
@@ -605,10 +616,10 @@ x;
             new ExprStatement(
                 new AssignmentExpression(
                     new SubscriptAccess(
-                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 1, length: 2), "xs")),
+                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 1, length: 2), "xs").ToName()),
                         new ConstExpression(2, new TextLocation(1, 4))
                     ),
-                    MakeToken(TEqual, 1, 7),
+                    Factory.Operator(OperatorKind.Assign, new TextLocation(1, 7)),
                     new ConstExpression(25, new TextLocation(1, 9, length: 2))
                 )
             )
@@ -629,13 +640,13 @@ x;
             new ExprStatement(
                 new AssignmentExpression(
                     new SubscriptAccess(
-                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 1, length: 2), "xs")),
+                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 1, length: 2), "xs").ToName()),
                         new ConstExpression(2, new TextLocation(1, 4))
                     ),
-                    MakeToken(TEqual, 1, 7),
+                    Factory.Operator(OperatorKind.Assign, new TextLocation(1, 7)),
                     new AccessExpression(
                         new SubscriptAccess(
-                            new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 9, length: 2), "xs")),
+                            new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 9, length: 2), "xs").ToName()),
                             new ConstExpression(10, new TextLocation(1, 12, length: 2)))
                     )
                 )
@@ -657,7 +668,7 @@ x;
             new VarDeclaration(
                 new TypeSyntaxList(
                     new TextLocation(1, 1, length: 3 + 2), new TypeSyntaxInt(new TextLocation(1, 1, length: 3))),
-                MakeToken(TIdentifier, new TextLocation(1, 7, length: 2), "xs"),
+                MakeName("xs", new TextLocation(1, 7, length: 2)),
                 new ListInitExpression(
                     MakeToken(TBracketLeft, 1, 12),
                     new List<ExpressionNode>(),
@@ -677,21 +688,19 @@ x;
     {
         var input = "int[] xs = []; xs :: 5;";
         var expected = MakeRoot(
-            new VarDeclaration(
-                new TypeSyntaxList(
-                    new TextLocation(1, 1, length: 3 + 2),
-                    new TypeSyntaxInt(new TextLocation(1, 1, length: 3))),
-                MakeToken(TIdentifier, new TextLocation(1, 7, length: 2), "xs"),
-                new ListInitExpression(
-                    MakeToken(TBracketLeft, 1, 12),
-                    new List<ExpressionNode>(),
-                    MakeToken(TBracketRight, 1, 13))
+            Factory.VarDeclaration(
+                MakeName("xs", new TextLocation(1, 7, length: 2)),
+                Factory.ListTyp(
+                    Factory.IntTyp(new TextLocation(1, 1, length: 3)),
+                    new TextLocation(1, 1, length: 3 + 2)
+                ),
+                Factory.ListLiteral(new TextLocation(1, 12), [], new TextLocation(1, 13))
             ),
-            new ExprStatement(
-                new BinaryExpression(
-                    new AccessExpression(new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 16, length: 2), "xs"))),
-                    MakeToken(TDoubleColon, new TextLocation(1, 19, length: 2)),
-                    new ConstExpression(5, new TextLocation(1, 22))
+            Factory.ExprStatement(
+                Factory.BinaryExpression(
+                    Factory.AccessName(Factory.Name("xs", new TextLocation(1, 16, length: 2))),
+                    Factory.Operator(OperatorKind.Concat, new TextLocation(1, 19, length: 2)),
+                    Factory.Integer(5, new TextLocation(1, 22))
                 )
             )
         );
@@ -710,9 +719,9 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new UnaryExpression(
-                    MakeToken(TLeftArrow, new TextLocation(1, 1, length: 2)),
+                    Factory.Operator(OperatorKind.LeftArrow, new TextLocation(1, 1, length: 2)),
                     new AccessExpression(
-                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 3, length: 2), "xs")))
+                        new NameAccess(MakeName("xs", new TextLocation(1, 3, length: 2))))
             ))
         );
 
@@ -730,10 +739,10 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new UnaryExpression(
-                    MakeToken(TLeftArrow, new TextLocation(1, 1, length: 2)),
+                    Factory.Operator(OperatorKind.LeftArrow, new TextLocation(1, 1, length: 2)),
                     new BinaryExpression(
-                        new AccessExpression(new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 4, length: 2), "xs"))),
-                        MakeToken(TDoubleColon, new TextLocation(1, 7, length: 2)),
+                        new AccessExpression(new NameAccess(MakeName("xs", new TextLocation(1, 4, length: 2)))),
+                        Factory.Operator(OperatorKind.Concat, new TextLocation(1, 7, length: 2)),
                         new ConstExpression(20, new TextLocation(1, 10, length: 2))
                     )
                 )
@@ -754,10 +763,10 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new UnaryExpression(
-                    MakeToken(TLeftArrow, new TextLocation(1, 1, length: 2)),
+                    Factory.Operator(OperatorKind.LeftArrow, new TextLocation(1, 1, length: 2)),
                     new UnaryExpression(
-                        MakeToken(TLeftArrow, new TextLocation(1, 4, length: 2)),
-                        new AccessExpression(new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 7, length: 2), "xs")))
+                        Factory.Operator(OperatorKind.LeftArrow, new TextLocation(1, 4, length: 2)),
+                        new AccessExpression(new NameAccess(MakeName("xs", new TextLocation(1, 7, length: 2))))
                     )
                 )
             )
@@ -777,10 +786,10 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new UnaryExpression(
-                    MakeToken(TLeftArrow, new TextLocation(1, 1, length: 2)),
+                    Factory.Operator(OperatorKind.LeftArrow, new TextLocation(1, 1, length: 2)),
                     new UnaryExpression(
-                        MakeToken(TMinus, 1, 4),
-                        new AccessExpression(new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 5, length: 2), "xs")))
+                        Factory.Operator(OperatorKind.Sub, new TextLocation(1, 4)),
+                        new AccessExpression(new NameAccess(MakeName("xs", new TextLocation(1, 5, length: 2))))
                     )
                 )
             )
@@ -800,11 +809,11 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new UnaryExpression(
-                    MakeToken(TMinus, 1, 1),
+                    Factory.Operator(OperatorKind.Sub, new TextLocation(1, 1)),
                     new UnaryExpression(
-                        MakeToken(TLeftArrow, new TextLocation(1, 3, length: 2)),
+                        Factory.Operator(OperatorKind.LeftArrow, new TextLocation(1, 3, length: 2)),
                         new AccessExpression(
-                            new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 6, length: 2), "xs")))
+                            new NameAccess(MakeName("xs", new TextLocation(1, 6, length: 2))))
                     )
                 )
             )
@@ -824,9 +833,9 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new UnaryExpression(
-                    MakeToken(TMinus, 1, 1),
+                    Factory.Operator(OperatorKind.Sub, new TextLocation(1, 1)),
                     new CallExpression(
-                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 3, length: 4), "func")),
+                        new NameAccess(MakeName("func", new TextLocation(1, 3, length: 4))),
                         MakeToken(TParLeft, 1, 7),
                         new List<ExpressionNode>() { new ConstExpression(2, new TextLocation(1, 8)) },
                         MakeToken(TParRight, 1, 9)
@@ -849,10 +858,10 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new UnaryExpression(
-                    MakeToken(TLeftArrow, new TextLocation(1, 1, length: 2)),
+                    Factory.Operator(OperatorKind.LeftArrow, new TextLocation(1, 1, length: 2)),
                     new AssignmentExpression(
-                        new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 4, length: 2), "xs")),
-                        MakeToken(TEqual, 1, 7),
+                        new NameAccess(MakeName("xs", new TextLocation(1, 4, length: 2))),
+                        Factory.Operator(OperatorKind.Assign, new TextLocation(1, 7)),
                         new ListInitExpression(
                             MakeToken(TBracketLeft, 1, 9),
                             new List<ExpressionNode>(),
@@ -878,8 +887,7 @@ x;
                 new AccessExpression(
                     new SubscriptAccess(
                         new SubscriptAccess(
-                            new NameAccess(
-                                MakeToken(TIdentifier, new TextLocation(1, 1, length: 2), "xs")),
+                            new NameAccess(MakeName("xs", new TextLocation(1, 1, length: 2))),
                                 new ConstExpression(1, new TextLocation(1, 4))),
                         new ConstExpression(1, new TextLocation(1, 7))
                     )
@@ -904,7 +912,7 @@ x;
                     new SubscriptAccess(
                         new ExprAccess(
                             new CallExpression(
-                                new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 1, 1, 12), "returnsList")),
+                                new NameAccess(MakeName("returnsList", new TextLocation(1, 1, 1, 12))),
                                 MakeToken(TParLeft, 1, 12),
                                 new List<ExpressionNode>(),
                                 MakeToken(TParLeft, 1, 13)
@@ -929,9 +937,9 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new UnaryExpression(
-                    MakeToken(TLeftArrow, new TextLocation(1, 1, length: 2)),
+                    Factory.Operator(OperatorKind.LeftArrow, new TextLocation(1, 1, length: 2)),
                     new CallExpression(
-                        new NameAccess(MakeToken(TIdentifier, 1, 4, "f")),
+                        new NameAccess(MakeName("f", 1, 4)),
                         MakeToken(TParLeft, 1, 5),
                         new List<ExpressionNode>(),
                         MakeToken(TParRight, 1, 6)
@@ -954,8 +962,8 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new BinaryExpression(
-                    new AccessExpression(new NameAccess(MakeToken(TIdentifier, 1, 1, "x"))),
-                    MakeToken(TPlus, 1, 2),
+                    new AccessExpression(new NameAccess(MakeName("x", 1, 1))),
+                    Factory.Operator(OperatorKind.Add, new TextLocation(1, 2)),
                     new ConstExpression(2, new TextLocation(1, 3))
                 )
             )
@@ -978,8 +986,8 @@ x;
         var expected = MakeRoot(
             new ExprStatement(
                 new BinaryExpression(
-                    new AccessExpression(new NameAccess(MakeToken(TIdentifier, 1, 1, "x"))),
-                    MakeToken(TPlus, 1, 2),
+                    Factory.AccessName(MakeName("x", 1, 1)),
+                    Factory.Operator(OperatorKind.Add, new TextLocation(1, 2)),
                     new ErrorExpression(MakeToken(TSemiColon, 1, 3))
                 )
             )
@@ -1004,7 +1012,7 @@ x;
         var expected = MakeRoot(
             new WhileStatement(
                 MakeToken(TWhile, 1, 1, 1, 6),
-                new AccessExpression(new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 7), "x"))),
+                new AccessExpression(new NameAccess(MakeName("x", new TextLocation(1, 7)))),
                 new BlockStatement(
                     MakeToken(TCurLeft, 1, 9),
                     new List<StatementNode>(),
@@ -1026,14 +1034,14 @@ x;
         var expected = MakeRoot(
             new WhileStatement(
                 MakeToken(TWhile, new TextLocation(1, 1, length: 6)),
-                new AccessExpression(new NameAccess(MakeToken(TIdentifier, 1, 7, "x"))),
+                new AccessExpression(new NameAccess(MakeName("x", 1, 7))),
                 new BlockStatement(
                     MakeToken(TBadToken, 1, 9),
                     new List<StatementNode>()
                     {
                         new ExprStatement(
                             new CallExpression(
-                                new NameAccess(MakeToken(TIdentifier,1,9,"f")),
+                                new NameAccess(MakeName("f",1,9)),
                                 MakeToken(TParLeft,1,10),
                                 new List<ExpressionNode>(),
                                 MakeToken(TParRight,1,11)
@@ -1064,7 +1072,7 @@ x;
         var expected = MakeRoot(
             new WhileStatement(
                 MakeToken(TWhile, 1, 1, 1, 6),
-                new AccessExpression(new NameAccess(MakeToken(TIdentifier, 1, 7, "x"))),
+                new AccessExpression(new NameAccess(MakeName("x", 1, 7))),
                 new BlockStatement(
                     MakeToken(TCurLeft, 1, 15),
                     new List<StatementNode>(),
@@ -1073,7 +1081,7 @@ x;
                 {
                     new BinaryExpression(
                         new ConstExpression(2, new TextLocation(1,11)),
-                        MakeToken(TPlus,1,12),
+                        Factory.Operator(OperatorKind.Add, new TextLocation(1,12)),
                         new ConstExpression(2, new TextLocation(1,13))
                     )
                 }
@@ -1094,7 +1102,7 @@ x;
         var expected = MakeRoot(
             new WhileStatement(
                 MakeToken(TWhile, new TextLocation(1, 1, 1, 6)),
-                new AccessExpression(new NameAccess(MakeToken(TIdentifier, new TextLocation(1, 7), "x"))),
+                new AccessExpression(new NameAccess(MakeName("x", new TextLocation(1, 7)))),
                 new BlockStatement(
                     MakeToken(TCurLeft, 1, 19),
                     new List<StatementNode>(),
@@ -1103,12 +1111,12 @@ x;
                 {
                     new BinaryExpression(
                         new ConstExpression(2, new TextLocation(1,11)),
-                        MakeToken(TPlus,1,12),
+                        Factory.Operator(OperatorKind.Add, new TextLocation(1,12)),
                         new ConstExpression(2, new TextLocation(1,13))
                     ),
                     new BinaryExpression(
                         new ConstExpression(5,  new TextLocation(1,15)),
-                        MakeToken(TPlus,1,16),
+                        Factory.Operator(OperatorKind.Add, new TextLocation(1,16)),
                         new ConstExpression(5,  new TextLocation(1,17))
                     ),
                 }
@@ -1130,10 +1138,10 @@ x;
             new FuncDeclaration(
                 null,
                 MakeToken(TFunc, new TextLocation(1, 1, length: 8)),
-                MakeToken(TIdentifier, 1, 10, "f"),
-                new List<TypeSyntaxParameterType>(),
-                new List<(TypeSyntaxNode, SyntaxToken)>(),
-                new TypeSyntaxInt(new TextLocation(1, 14, 1, 17)),
+                MakeName("f", 1, 10),
+                [],
+                [],
+                new TInt(new TextLocation(1, 14, 1, 17)),
                 new BlockStatement(
                     MakeToken(TCurLeft, 1, 18),
                     new List<StatementNode>()
@@ -1176,7 +1184,7 @@ x;
                 MakeToken(TReturn, new TextLocation(1, 1, length: 6)),
                 new BinaryExpression(
                     new ConstExpression(2, new TextLocation(1, 8)),
-                    MakeToken(TPlus, new TextLocation(1, 9)),
+                    Factory.Operator(OperatorKind.Add, new TextLocation(1, 9)),
                     new ConstExpression(2, new TextLocation(1, 10))
                 )
             )
@@ -1221,9 +1229,9 @@ x;
         var expected = MakeRoot(
             new VarDeclaration(
                 new TypeSyntaxString(new TextLocation(1, 1, length: 6)),
-                MakeToken(TIdentifier, 1, 8, "s"),
+                MakeName("s", 1, 8),
                 new ConstExpression(
-                    new SyntaxToken(TStringLiteral, new TextLocation(1, 12, length: 10), "hi there", 0)
+                    new StringConstant("hi there", new TextLocation(1, 12, length: 10))
                 )
             )
         );
@@ -1242,13 +1250,13 @@ x;
         var expected = MakeRoot(
             new VarDeclaration(
                 new TypeSyntaxString(new TextLocation(1, 1, length: 6)),
-                MakeToken(TIdentifier, 1, 8, "s"),
+                MakeName("s", 1, 8),
                 new BinaryExpression(
                     new ConstExpression(
-                        new SyntaxToken(TStringLiteral, new TextLocation(1, 12, length: 10), "hi there", 0)),
-                    MakeToken(TPlus, 1, 23),
+                        new StringConstant("hi there", new TextLocation(1, 12, length: 10))),
+                    Factory.Operator(OperatorKind.Add, new TextLocation(1, 23)),
                     new ConstExpression(
-                        new SyntaxToken(TStringLiteral, new TextLocation(1, 25, length: 3), "y", 0))
+                        new StringConstant("y", new TextLocation(1, 25, length: 3)))
                 )
             )
         );
@@ -1267,7 +1275,7 @@ x;
 h"";";
         var expected = new List<SyntaxToken>()
         {
-            MakeToken(TString, new TextLocation(1,1,length:6)),
+            MakeToken(TokenKind.TString, new TextLocation(1,1,length:6)),
             MakeToken(TIdentifier,1,8,"s"),
             MakeToken(TEqual,1,10),
             new(TStringLiteral, new TextLocation(1,12,2,1), "h",0),
@@ -1291,7 +1299,7 @@ h"";";
         var input = """string s = "y\ny";""";
         var expected = new List<SyntaxToken>()
         {
-            MakeToken(TString, new TextLocation(1,1,length:6)),
+            MakeToken(TokenKind.TString, new TextLocation(1,1,length:6)),
             MakeToken(TIdentifier,1,8,"s"),
             MakeToken(TEqual,1,10),
             new(TStringLiteral, new TextLocation(1,12,length:6), "y\ny",0),
@@ -1327,8 +1335,8 @@ h"";";
             new ExprStatement(
             new AccessExpression(
                 new MemberAccess(
-                    new NameAccess(MakeToken(TIdentifier, 1, 1, "s")),
-                    MakeToken(TIdentifier, new TextLocation(1, 3, length: 3), "len")
+                    new NameAccess(MakeName("s", 1, 1)),
+                    MakeName("len", new TextLocation(1, 3, length: 3))
                 )
             )
         ));
@@ -1348,8 +1356,8 @@ h"";";
             new ExprStatement(
                 new CallExpression(
                     new MemberAccess(
-                        new NameAccess(MakeToken(TIdentifier, 1, 1, "s")),
-                        MakeToken(TIdentifier, new TextLocation(1, 3, length: 3), "Add")
+                        new NameAccess(MakeName("s", 1, 1)),
+                        MakeName("Add", new TextLocation(1, 3, length: 3))
                     ),
                     MakeToken(TParLeft, 1, 6),
                     new List<ExpressionNode>(),
@@ -1376,15 +1384,15 @@ h"";";
                         new ExprAccess(
                             new CallExpression(
                                 new MemberAccess(
-                                    new NameAccess(MakeToken(TIdentifier, 1, 1, "s")),
-                                    MakeToken(TIdentifier, new TextLocation(1, 3, length: 6), "Filter")
+                                    new NameAccess(MakeName("s", 1, 1)),
+                                    MakeName("Filter", new TextLocation(1, 3, length: 6))
                                 ),
                                 MakeToken(TParLeft, 1, 9),
                                 new List<ExpressionNode>(),
                                 MakeToken(TParRight, 1, 10)
                             )
                         ),
-                        MakeToken(TIdentifier, new TextLocation(1, 12, length: 3), "Map")
+                        MakeName("Map", new TextLocation(1, 12, length: 3))
                     ),
                     MakeToken(TParLeft, 1, 15),
                     new List<ExpressionNode>(),
@@ -1413,12 +1421,12 @@ h"";";
 
         var declLoc = new TextLocation(1, 1, input.Length);
         var lambdaLoc = new TextLocation(1, 9, lambda.Length);
-        var parameters = new List<(TypeSyntaxNode?, SyntaxToken)>()
+        var parameters = new List<(Typ?, LocatableName)>()
         {
-            (null, MakeToken(TIdentifier, new TextLocation(1,10), "a"))
+            (null, MakeName("a", new TextLocation(1,10)))
         };
         var expected = MakeRoot(
-            new VarDeclaration(declLoc, null, MakeToken(TIdentifier, new TextLocation(1, 5), "x"),
+            new VarDeclaration(declLoc, null, MakeName("x", new TextLocation(1, 5)),
                 new LambdaExpression(lambdaLoc, parameters, SynthLambdaBody(new ConstExpression(5, new TextLocation(1, 16))))
             )
         );
@@ -1437,13 +1445,13 @@ h"";";
 
         var declLoc = new TextLocation(1, 1, input.Length);
         var lambdaLoc = new TextLocation(1, 9, lambda.Length);
-        var parameters = new List<(TypeSyntaxNode?, SyntaxToken)>()
+        var parameters = new List<(Typ?, LocatableName)>()
         {
-            (null, MakeToken(TIdentifier, new TextLocation(1,10), "a"))
+            (null, MakeName("a", new TextLocation(1,10)))
         };
 
         var expected = MakeRoot(
-            new VarDeclaration(declLoc, null, MakeToken(TIdentifier, new TextLocation(1, 5), "x"),
+            new VarDeclaration(declLoc, null, MakeName("x", new TextLocation(1, 5)),
                 new LambdaExpression(lambdaLoc, parameters, SynthLambdaBody(new ConstExpression(5, new TextLocation(1, 17))))
             )
         );
@@ -1465,12 +1473,12 @@ h"";";
 
         var declLoc = new TextLocation(1, 1, input.Length);
         var lambdaLoc = new TextLocation(1, 10, lambda.Length - 2);
-        var parameters = new List<(TypeSyntaxNode?, SyntaxToken)>()
+        var parameters = new List<(Typ?, LocatableName)>()
         {
-            (null, MakeToken(TIdentifier, new TextLocation(1,11), "a"))
+            (null, MakeName("a", new TextLocation(1,11)))
         };
         var expected = MakeRoot(
-            new VarDeclaration(declLoc, null, MakeToken(TIdentifier, new TextLocation(1, 5), "x"),
+            new VarDeclaration(declLoc, null, MakeName("x", new TextLocation(1, 5)),
                 new LambdaExpression(lambdaLoc, parameters, SynthLambdaBody(new ConstExpression(5, new TextLocation(1, 17))))
             )
         );
@@ -1489,12 +1497,12 @@ h"";";
 
         var declLoc = new TextLocation(1, 1, input.Length);
         var lambdaLoc = new TextLocation(1, 9, lambda.Length);
-        var parameters = new List<(TypeSyntaxNode?, SyntaxToken)>()
+        var parameters = new List<(Typ?, LocatableName)>()
         {
-            (new TypeSyntaxInt(new TextLocation(1,10, length: 3)), MakeToken(TIdentifier, new TextLocation(1,14), "a"))
+            (new TInt(new TextLocation(1,10, length: 3)), MakeName("a", new TextLocation(1,14)))
         };
         var expected = MakeRoot(
-            new VarDeclaration(declLoc, null, MakeToken(TIdentifier, new TextLocation(1, 5), "x"),
+            new VarDeclaration(declLoc, null, MakeName("x", new TextLocation(1, 5)),
                 new LambdaExpression(lambdaLoc, parameters, SynthLambdaBody(new ConstExpression(5, new TextLocation(1, 20))))
             )
         );

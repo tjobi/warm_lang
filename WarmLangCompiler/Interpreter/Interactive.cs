@@ -1,6 +1,6 @@
 using WarmLangCompiler.Binding;
 using WarmLangLexerParser;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangUtility.ErrorReporting;
 
 namespace WarmLangCompiler.Interpreter;
 

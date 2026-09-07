@@ -2,7 +2,7 @@ using WarmLangCompiler.Symbols;
 using WarmLangCompiler.Binding;
 using Mono.Cecil;
 using Mono.Cecil.Rocks;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangUtility.ErrorReporting;
 using System.Diagnostics.CodeAnalysis;
 namespace WarmLangCompiler.ILGen;
 

@@ -1,4 +1,7 @@
 namespace WarmLangLexerParser;
+
+using System.Diagnostics.CodeAnalysis;
+using WarmLangAST;
 using static TokenKind;
 public static class TokenKindExtension
 {
@@ -48,5 +51,31 @@ public static class TokenKindExtension
             if(kind.IsPossibleType())
                 yield return kind;
         }
+    }
+
+    public static bool TryToOperator(this TokenKind kind, [NotNullWhen(true)] out OperatorKind op)
+    {
+        op = kind switch
+        {
+            TPlus => OperatorKind.Add,
+            TMinus => OperatorKind.Sub,
+            TStar => OperatorKind.Mul,
+            TSlash => OperatorKind.Div,
+            TBang => OperatorKind.Not,
+            TBangEqual => OperatorKind.NotEqual,
+            TEqualEqual => OperatorKind.Equal,
+            TLessThan => OperatorKind.LessThan,
+            TLessThanEqual => OperatorKind.LessThanEqual,
+            TGreaterThan => OperatorKind.GreaterThan,
+            TGreaterThanEqual => OperatorKind.GreaterThanEqual,
+            TSeqAND => OperatorKind.And,
+            TSeqOR => OperatorKind.Or,
+            TLeftArrow => OperatorKind.LeftArrow,
+            TEqual => OperatorKind.Assign,
+            TDot => OperatorKind.Dot,
+            TDoubleColon => OperatorKind.Concat,
+            _ => OperatorKind.UnknownOp,
+        };
+        return op != OperatorKind.UnknownOp;
     }
 }

@@ -6,6 +6,8 @@ using WarmLangCompiler.Interpreter.Exceptions;
 using WarmLangCompiler.Symbols;
 using WarmLangLexerParser;
 using System.Collections.Immutable;
+using WarmLangAST;
+using WarmLangUtility;
 
 namespace WarmLangCompiler.Interpreter;
 
@@ -150,7 +152,6 @@ public sealed class BoundInterpreter
             BoundConstantExpression konst => EvaluateConstantExpression(konst),
             BoundListExpression lst => EvaluateListExpression(lst),
             BoundObjectInitExpression bse => EvaluateObjectInitExpression(bse),
-            BoundNullExpression _ => EvaluateNullExpression(),
             BoundLambdaExpression lambda => EvaluateLambdaExpression(lambda),
             BoundFuncTypeApplication typeApp => EvaluateTypeApplication(typeApp),
             _ => throw new NotImplementedException($"{nameof(BoundInterpreter)} doesn't know '{expr.GetType().Name}' yet"),
@@ -427,12 +428,13 @@ public sealed class BoundInterpreter
 
     private Value EvaluateConstantExpression(BoundConstantExpression konst)
     {
-        return konst.Constant.Value switch
+        return konst.Constant.GetValue() switch
         {
             int i => new IntValue(i),
             bool boo => BoolValue.FromBool(boo),
             string s => new StrValue(s),
-            _ => throw new NotImplementedException($"{nameof(BoundInterpreter)} doesn't know value of type '{konst.Constant.Value.GetType().Name}' yet"),
+            null => Value.Null,
+            var v => throw new NotImplementedException($"{nameof(BoundInterpreter)} doesn't know value of type '{v.GetType()}' yet"),
         };
     }
 
@@ -498,8 +500,6 @@ public sealed class BoundInterpreter
         }
         return strct;
     }
-
-    private static Value EvaluateNullExpression() => Value.Null;
 
     private Value GetDefault(TypeSymbol symbol)
     {

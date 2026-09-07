@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using WarmLangCompiler.Binding.BoundAccessing;
 using WarmLangCompiler.Symbols;
-using WarmLangLexerParser.AST;
+using WarmLangAST.Parsed;
 
 namespace WarmLangCompiler.Binding;
 

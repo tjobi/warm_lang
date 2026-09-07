@@ -16,12 +16,13 @@ function main() {
     //TODO: why does this need an explicit int - hmm
     //      `LinkedList<int> someInts = fromList<int>([1,2,3,4]);`
     //      it is fixed by var but there is a buuuuuug here ;(
-    var someStrings = fromList(["how", "is", "it", "going", "?"]);
+    var someStrings = fromList<string>(["how", "is", "it", "going", "?"]);
+    ["hello", "there"].foreach((s) => stdWriteLine(s));
     stdWriteLine(someStrings.toString());
     someStrings.reverse();
     stdWriteLine(someStrings.toString());
     //Same as doing someStrings.map(...)
-    var someInts = LinkedList.map(someStrings, (string s) => s.len);
+    var someInts = LinkedList.map(someStrings, (s) => s.len);
     var target = 3;
     stdWriteLine(someInts.filter((i) => i >= target).toString());
 }
@@ -37,6 +38,14 @@ function fromList<T>(T[] ts) LinkedList<T> {
         lst.enqueue(ts[i]);
     }
     return lst;
+}
+
+function T[].foreach<T>(T[] self, Func<T,void> action) void {
+    int i = 0;
+    int n = self.len;
+    while i < n : i = i + 1 {
+        action(self[i]);
+    }
 }
 
 function LinkedList<T>.reverse<T>(LinkedList<T> self) {

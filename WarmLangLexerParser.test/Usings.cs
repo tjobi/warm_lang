@@ -1,5 +1,5 @@
 global using Xunit;
 global using WarmLangLexerParser;
-global using WarmLangLexerParser.AST;
+global using WarmLangAST.Parsed;
 global using NSubstitute;
 global using FluentAssertions;

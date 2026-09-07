@@ -1,12 +1,11 @@
+using WarmLangAST;
 using WarmLangCompiler.Symbols;
-using WarmLangLexerParser;
-using static WarmLangLexerParser.TokenKind;
 
 namespace WarmLangCompiler.Binding;
 
 public sealed class BoundUnaryOperator
 {
-    public BoundUnaryOperator(BoundUnaryOperatorKind kind, TokenKind op, TypeSymbol left, TypeSymbol resultType)
+    public BoundUnaryOperator(BoundUnaryOperatorKind kind, OperatorKind op, TypeSymbol left, TypeSymbol resultType)
     {
         Kind = kind;
         Operator = op;
@@ -15,11 +14,11 @@ public sealed class BoundUnaryOperator
     }
 
     public BoundUnaryOperatorKind Kind { get; }
-    public TokenKind Operator { get; }
+    public OperatorKind Operator { get; }
     public TypeSymbol TypeLeft { get; }
     public TypeSymbol Type { get; }
 
-    public static BoundUnaryOperator? Bind(BinderTypeScope typeScope, TokenKind op, BoundExpression left)
+    public static BoundUnaryOperator? Bind(BinderTypeScope typeScope, OperatorKind op, BoundExpression left)
     {
         foreach (var dop in _definedOperators)
         {
@@ -31,12 +30,12 @@ public sealed class BoundUnaryOperator
         return OperatorOnGenericType(typeScope, op, left.Type);
     }
 
-    private static BoundUnaryOperator? OperatorOnGenericType(BinderTypeScope typeScope, TokenKind op, TypeSymbol left)
+    private static BoundUnaryOperator? OperatorOnGenericType(BinderTypeScope typeScope, OperatorKind op, TypeSymbol left)
     {
         //TODO: Should we cache these?
         return (op,left) switch
         {
-            (TLeftArrow, _) when typeScope.IsListTypeAndGetNested(left, out var inner)
+            (OperatorKind.LeftArrow, _) when typeScope.IsListTypeAndGetNested(left, out var inner)
                 => new BoundUnaryOperator(BoundUnaryOperatorKind.ListRemoveLast,op, left, inner),
             _ => null, 
         };
@@ -44,9 +43,9 @@ public sealed class BoundUnaryOperator
 
     private static readonly BoundUnaryOperator[] _definedOperators = new BoundUnaryOperator[]
     {
-        new(BoundUnaryOperatorKind.UnaryPlus,  TPlus, TypeSymbol.Int, TypeSymbol.Int),
-        new(BoundUnaryOperatorKind.UnaryMinus, TMinus, TypeSymbol.Int, TypeSymbol.Int),
-        new(BoundUnaryOperatorKind.LogicalNOT, TBang, TypeSymbol.Bool, TypeSymbol.Bool),
+        new(BoundUnaryOperatorKind.UnaryPlus,  OperatorKind.Add, TypeSymbol.Int, TypeSymbol.Int),
+        new(BoundUnaryOperatorKind.UnaryMinus, OperatorKind.Mul, TypeSymbol.Int, TypeSymbol.Int),
+        new(BoundUnaryOperatorKind.LogicalNOT, OperatorKind.Not, TypeSymbol.Bool, TypeSymbol.Bool),
     };
 }
 

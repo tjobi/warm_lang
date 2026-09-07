@@ -1,20 +1,22 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using WarmLangAST;
 using WarmLangLexerParser;
+using WarmLangUtility;
 
 namespace WarmLangCompiler.Symbols;
 
 public class FunctionSymbol : EntitySymbol
 {
     //Function symbol contains: name, typeParmaeters, parameters, returnType
-    public FunctionSymbol(SyntaxToken nameToken,
+    public FunctionSymbol(LocatableName name,
                           ImmutableArray<TypeSymbol> typeParameters,
                           ImmutableArray<ParameterSymbol> parameters,
                           TypeSymbol type, TypeSymbol returnType,
                           TypeSymbol? ownerType = null,
                           bool isGlobal = true)
-    : this(nameToken.Name!, typeParameters, parameters, type, returnType, nameToken.Location, ownerType, isGlobal: isGlobal) { }
+    : this(name.Name, typeParameters, parameters, type, returnType, name.Location, ownerType, isGlobal: isGlobal) { }
 
     internal FunctionSymbol(string name,
                             ImmutableArray<TypeSymbol> typeParameters,
@@ -37,11 +39,11 @@ public class FunctionSymbol : EntitySymbol
         //^^ TODO: object publication - could see a function symbol where the parameters aren't all updated. 
     }
 
-    public FunctionSymbol(TypeSymbol ownerType, SyntaxToken nameToken,
+    public FunctionSymbol(TypeSymbol ownerType, LocatableName name,
                           ImmutableArray<TypeSymbol> typeParameters,
                           ImmutableArray<ParameterSymbol> parameters,
                           TypeSymbol type, TypeSymbol returnType)
-    : this(nameToken.Name!, typeParameters, parameters, type, returnType, nameToken.Location)
+    : this(name.Name, typeParameters, parameters, type, returnType, name.Location)
     {
         OwnerType = ownerType;
     }
@@ -116,7 +118,7 @@ public static class FunctionFactory
     }
 
     public static FunctionSymbol CreateLocalFunction(
-        SyntaxToken nameToken,
+        LocatableName nameToken,
         ImmutableArray<TypeSymbol> typeParameters,
         ImmutableArray<ParameterSymbol> parameters,
         TypeSymbol funcType, TypeSymbol returnType)

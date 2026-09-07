@@ -1,4 +1,4 @@
-using WarmLangLexerParser;
+using WarmLangUtility;
 
 namespace WarmLangCompiler.Interpreter.Exceptions;
 public sealed class WarmLangNullReferenceException : WarmLangException

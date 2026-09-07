@@ -1,10 +1,11 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
-using Mono.CompilerServices.SymbolWriter;
 using WarmLangCompiler.Symbols;
-using WarmLangLexerParser.AST.TypeSyntax;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangAST.Typs;
+using WarmLangUtility.ErrorReporting;
+using WarmLangUtility;
+using WarmLangAST;
 
 namespace WarmLangCompiler.Binding;
 
@@ -13,10 +14,7 @@ using TypeInformationLookup = Dictionary<int, TypeInformation>;
 
 public sealed class BinderTypeScope
 {
-    private class BinderTypeScopeExeception : Exception
-    {
-        public BinderTypeScopeExeception(string msg) : base(msg) { }
-    }
+    private class BinderTypeScopeExeception(string msg) : Exception(msg);
 
     private static IEnumerable<TypeSymbol> BuiltinTypes()
     {
@@ -207,7 +205,7 @@ public sealed class BinderTypeScope
         return true;
     }
 
-    public bool TryAddType(TypeSyntaxNode typeSyntax, [NotNullWhen(true)] out TypeSymbol? res,
+    public bool TryAddType(Typ typeSyntax, [NotNullWhen(true)] out TypeSymbol? res,
                            TypeInformation? typeInfo = null,
                            ImmutableArray<TypeSymbol>? typeParameters = null)
         => TryAddType(AsTypeSymbol(typeSyntax), out res, typeInfo, typeParameters);
@@ -215,7 +213,7 @@ public sealed class BinderTypeScope
     public bool ContainsTypeWithNameOf(string name)
         => GetType(new TypeSymbol(name)) is not null;
 
-    public bool TryGetType(TypeSyntaxNode? type, [NotNullWhen(true)] out TypeSymbol? res)
+    public bool TryGetType(Typ? type, [NotNullWhen(true)] out TypeSymbol? res)
         => TryGetType(AsTypeSymbol(type), out res);
 
     public bool TryGetType(TypeSymbol? type, [NotNullWhen(true)] out TypeSymbol? res)
@@ -224,7 +222,7 @@ public sealed class BinderTypeScope
     public bool TryGetType(string typeName, [NotNullWhen(true)] out TypeSymbol? res)
         => TryGetType(TypeSymbolFromString(typeName), out res);
 
-    public TypeSymbol? GetType(TypeSyntaxNode? type) => GetType(AsTypeSymbol(type));
+    public TypeSymbol? GetType(Typ? type) => GetType(AsTypeSymbol(type));
 
     public TypeSymbol? GetType(TypeSymbol? type)
     {
@@ -233,11 +231,11 @@ public sealed class BinderTypeScope
         return res.Value.Type;
     }
 
-    public TypeSymbol GetTypeOrThrow(TypeSyntaxNode? type) => GetTypeOrThrow(AsTypeSymbol(type));
+    public TypeSymbol GetTypeOrThrow(Typ? type) => GetTypeOrThrow(AsTypeSymbol(type));
     public TypeSymbol GetTypeOrThrow(TypeSymbol? type)
         => GetType(type) ?? throw new BinderTypeScopeExeception($"{nameof(BinderTypeScope)} - cannot find '{type}'");
 
-    public TypeSymbol GetTypeOrErrorType(TypeSyntaxNode? type)
+    public TypeSymbol GetTypeOrErrorType(Typ? type)
     {
         if (type is null) return TypeSymbol.Void;
         if (!TryGetType(type, out var res))
@@ -248,25 +246,25 @@ public sealed class BinderTypeScope
         return res;
     }
 
-    private TypeSymbol AsTypeSymbol(TypeSyntaxNode? typeSyntax)
+    private TypeSymbol AsTypeSymbol(Typ? typeSyntax)
     {
         if (typeSyntax is null) return TypeSymbol.Void; //Really?
         return typeSyntax switch
         {
-            TypeSyntaxInt => TypeSymbol.Int,
-            TypeSyntaxBool => TypeSymbol.Bool,
-            TypeSyntaxString => TypeSymbol.String,
-            TypeSyntaxIdentifier ident =>
+            TInt => TypeSymbol.Int,
+            TBool => TypeSymbol.Bool,
+            TString => TypeSymbol.String,
+            TName ident =>
                 ContainsTypeParameterWithName(ident, out var typeParam) ? typeParam : TypeSymbolFromString(ident.Name),
-            TypeSyntaxList lst => GetOrCreateListType(AsTypeSymbol(lst.InnerType)),
-            TypeSyntaxParameterType tv => new TypeSymbol(tv.Name),
-            TypeSyntaxTypeApplication ta => GetOrCreateTypeSymbolFromApplication(ta),
-            BadTypeSyntax => TypeSymbol.Error,
+            TList lst => GetOrCreateListType(AsTypeSymbol(lst.InnerType)),
+            TParameter tv => new TypeSymbol(tv.Name),
+            TApp ta => GetOrCreateTypeSymbolFromApplication(ta),
+            BadTyp => TypeSymbol.Error,
             _ => throw new NotImplementedException($"{nameof(BinderTypeScope)}.{nameof(AsTypeSymbol)} doesn't know {typeSyntax}")
         };
     }
 
-    private bool ContainsTypeParameterWithName(TypeSyntaxIdentifier ident, [NotNullWhen(true)] out TypeSymbol? t)
+    private bool ContainsTypeParameterWithName(TName ident, [NotNullWhen(true)] out TypeSymbol? t)
     {
         t = null;
         if (!TryGetTypeInformation(new TypeSymbol(ident.Name), out var info) && info is not TypeParamaterInformation)
@@ -305,7 +303,7 @@ public sealed class BinderTypeScope
         return res.Value.Info;
     }
 
-    public bool TryGetTypeInformation(TypeSyntaxNode type, [NotNullWhen(true)] out TypeInformation? typeInfo)
+    public bool TryGetTypeInformation(Typ type, [NotNullWhen(true)] out TypeInformation? typeInfo)
         => TryGetTypeInformation(AsTypeSymbol(type), out typeInfo);
 
     public bool TryGetTypeInformation(TypeSymbol type, [NotNullWhen(true)] out TypeInformation? typeInfo)
@@ -474,18 +472,18 @@ public sealed class BinderTypeScope
         return ts;
     }
 
-    public TypeSymbol GetOrCreateTypeSymbolFromApplication(TypeSyntaxTypeApplication ta)
+    public TypeSymbol GetOrCreateTypeSymbolFromApplication(TApp ta)
     {
         var typeParams = ta.TypeArguments.Select(AsTypeSymbol);
-        return GetOrCreateTypeApplication(AsTypeSymbol(ta.GenericType), typeParams.ToList(), ta.Location);
+        return GetOrCreateTypeApplication(AsTypeSymbol(ta.GenericType), [.. typeParams], ta.Location);
     }
 
-    public TypeSymbol GetOrCreateTypeApplication(TypeSymbol genericType, IList<TypeSymbol> typeArguments, WarmLangLexerParser.TextLocation location)
+    public TypeSymbol GetOrCreateTypeApplication(TypeSymbol genericType, IList<TypeSymbol> typeArguments, TextLocation location)
     {
         var baseInfo = GetTypeInformation(genericType);
         if (baseInfo is null)
         {
-            _diag.ReportTypeNotFound(genericType.Name, location!);
+            _diag.ReportTypeNotFound(genericType.Name, location);
             return TypeSymbol.Error;
         }
         if (TypeEquality(baseInfo.Type, TypeSymbol.Func))
@@ -560,7 +558,7 @@ public sealed class BinderTypeScope
         return taType;
     }
 
-    public TypeSymbol MakeConcrete(TypeSymbol param, Dictionary<string, TypeSymbol> concreteOf, WarmLangLexerParser.TextLocation location)
+    public TypeSymbol MakeConcrete(TypeSymbol param, Dictionary<string, TypeSymbol> concreteOf, TextLocation location)
     {
         if (concreteOf.ContainsKey(param.Name)) return concreteOf[param.Name];
         return _idToInformation[TypeToId(param)] switch
@@ -595,7 +593,7 @@ public sealed class BinderTypeScope
         Console.WriteLine("  " + string.Join("\n  ", typeInfo));
     }
 
-    public ImmutableArray<TypeSymbol> CreateTypeParameterSymbols(IList<TypeSyntaxParameterType> syntaxParameterTypes)
+    public ImmutableArray<TypeSymbol> CreateTypeParameterSymbols(IList<TParameter> syntaxParameterTypes)
     {
         var typeParams = ImmutableArray.CreateBuilder<TypeSymbol>(syntaxParameterTypes.Count);
         foreach (var typeParam in syntaxParameterTypes)
@@ -613,7 +611,7 @@ public sealed class BinderTypeScope
         bool anyFailed = false;
         foreach (var typeParam in typeParameters)
         {
-            var location = WarmLangLexerParser.TextLocation.EmptyFile;
+            var location = TextLocation.EmptyFile;
             TypeParamaterInformation? tpInfo = null;
             if (!_idToInformation.TryGetValue(TypeToId(typeParam), out var info) && info is not TypeParamaterInformation)
             {
@@ -631,7 +629,7 @@ public sealed class BinderTypeScope
     }
 
     public ImmutableArray<ParameterSymbol> CreateParameterSymbols(
-        IList<(TypeSyntaxNode, WarmLangLexerParser.SyntaxToken)> parsedParameters,
+        IList<(Typ, LocatableName)> parsedParameters,
         bool treatNullAsPlaceholder = false
     )
     {
@@ -639,7 +637,7 @@ public sealed class BinderTypeScope
     }
 
     private ImmutableArray<ParameterSymbol> CreateParameterSymbols(
-        IList<(TypeSyntaxNode, WarmLangLexerParser.SyntaxToken)> parsedParameters,
+        IList<(Typ, LocatableName)> parsedParameters,
         out bool anyNonNulls, 
         bool treatNullAsPlaceholder = false
     )
@@ -713,7 +711,7 @@ public sealed class BinderTypeScope
 
     //tries to infer the type from the expected type, but it is not always possible to do so... i.e. explicitly typed parameters
     public (TypeSymbol, FunctionTypeInformation) CreateLambdaFunctionType(
-        WarmLangLexerParser.AST.LambdaExpression lambda,
+        WarmLangAST.Parsed.LambdaExpression lambda,
         out ImmutableArray<ParameterSymbol> parameters,
         out TypeSymbol returnType,
         TypeSymbol? expectedType

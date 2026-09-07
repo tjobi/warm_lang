@@ -1,4 +1,4 @@
-using WarmLangLexerParser.AST;
+using WarmLangAST.Parsed;
 using WarmLangCompiler.Binding.BoundAccessing;
 
 namespace WarmLangCompiler.Binding;

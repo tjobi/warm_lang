@@ -1,5 +1,5 @@
 int x = 10;
-if 1 {
+if true {
     x = x + 20;
 }
 x;

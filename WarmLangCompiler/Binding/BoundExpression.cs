@@ -1,6 +1,7 @@
 using WarmLangCompiler.Symbols;
 using WarmLangLexerParser;
-using WarmLangLexerParser.AST;
+using WarmLangAST.Parsed;
+using WarmLangUtility;
 
 namespace WarmLangCompiler.Binding;
 

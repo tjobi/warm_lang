@@ -48,6 +48,6 @@ function StringDisplay.show(StringDisplay self) {
         
         //2147483600 <- MAX INT
         // Empty loop to waste some time :D - busy waiting
-        while i < 215800 : i = i + 1 { }
+        while i < 615800000 : i = i + 1 { }
     }
 }

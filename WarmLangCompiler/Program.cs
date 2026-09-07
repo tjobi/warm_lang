@@ -3,8 +3,8 @@ using WarmLangCompiler.Binding;
 using WarmLangCompiler.ILGen;
 using WarmLangCompiler.Interpreter;
 using WarmLangLexerParser;
-using WarmLangLexerParser.AST;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangAST.Parsed;
+using WarmLangUtility.ErrorReporting;
 
 var DEFAULT_PROGRAM = "SyntaxTest/test.wl";
 

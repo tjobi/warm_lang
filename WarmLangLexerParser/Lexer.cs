@@ -1,6 +1,6 @@
 ﻿using System.Text;
-using WarmLangLexerParser.Read;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangUtility.Read;
+using WarmLangUtility.ErrorReporting;
 using static WarmLangLexerParser.TokenKind;
 
 namespace WarmLangLexerParser;
@@ -32,7 +32,7 @@ public class Lexer
 
     public IList<SyntaxToken> Lex()
     {
-        IList<SyntaxToken> tokens = new List<SyntaxToken>();
+        IList<SyntaxToken> tokens = [];
         while(!IsEndOfFile)
         {
             SyntaxToken token;

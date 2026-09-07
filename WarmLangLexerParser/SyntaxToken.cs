@@ -1,6 +1,8 @@
+using WarmLangAST;
+
 namespace WarmLangLexerParser;
 
-public record SyntaxToken 
+public record SyntaxToken : ILocatable
 {
     public TokenKind Kind { get; private set; }
     public string? Name { get; private set; }
@@ -41,6 +43,17 @@ public record SyntaxToken
         Location = TextLocation.FromTo(Location, new TextLocation(extraRow, extraCol));
         Kind = newKind;
         return this;
+    }
+
+    /// <summary>
+    /// Converts this token to a LocatableName if it is an identifier or constant.
+    /// Throws an InvalidOperationException if the token is not of the correct kind.
+    /// </summary>
+    public LocatableName ToName()
+    {
+        if(Kind != TokenKind.TIdentifier)
+            throw new InvalidOperationException($"Cannot convert {Kind} to a LocatableName");
+        return new LocatableName(Name!, Location);
     }
 
     public static SyntaxToken MakeToken(TokenKind kind, int line, int col, string? name = null, int? intValue = null)

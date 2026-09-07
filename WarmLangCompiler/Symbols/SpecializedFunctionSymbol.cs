@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using WarmLangLexerParser;
+using WarmLangUtility;
 
 namespace WarmLangCompiler.Symbols;
 

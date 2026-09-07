@@ -1,19 +1,21 @@
 namespace WarmLangCompiler.test;
 
 using System.Collections.Immutable;
-using WarmLangLexerParser.AST;
-using WarmLangLexerParser.AST.TypeSyntax;
+using WarmLangAST.Parsed;
+using WarmLangAST.Typs;
 using WarmLangLexerParser;
+using WarmLangUtility;
+using WarmLangUtility.ErrorReporting;
 using WarmLangCompiler.Binding.Lower;
-using WarmLangCompiler.Binding.BoundAccessing;
-using System.Collections.ObjectModel;
+using WarmLangAST.Parsed.NameAccess;
+using WarmLangAST;
 
 public class BinderTests
 {
     private readonly ErrorWarrningBag _diag;
 
-    private static readonly TypeSyntaxNode _syntaxInt = new TypeSyntaxInt(new TextLocation(1,1, length:3));
-    private static readonly TypeSyntaxNode _syntaxIntList = new TypeSyntaxList(new TextLocation(1,1,length:3+2),_syntaxInt);
+    private static readonly Typ _syntaxInt = new TInt(new TextLocation(1,1, length:3));
+    private static readonly Typ _syntaxIntList = new TList(new TextLocation(1,1,length:3+2),_syntaxInt);
 
     private readonly Binder _binder;
     private readonly BinderTypeScope _binderTypeScope;
@@ -55,7 +57,7 @@ public class BinderTests
         return new BoundProgram(null, scriptMain, functions, typeInfo, globals);
     }
     private static ConstExpression ConstCreater(int val) => new(val, new TextLocation(1,1));
-    private static SyntaxToken MakeVariableToken(string name) => MakeToken(TIdentifier, new TextLocation(1,1, length:name.Length), name);
+    private static LocatableName MakeName(string name) => Factory.Name(name, new TextLocation(1,1, length:name.Length));
 
     private static ASTRoot MakeRoot(params StatementNode[] statements)
     {
@@ -72,7 +74,7 @@ public class BinderTests
     public void BindVariableDeclarationForConstantInteger()
     {
         //int x = 5;
-        var vardecl = new VarDeclaration(_syntaxInt,MakeVariableToken("x"), ConstCreater(5));
+        var vardecl = new VarDeclaration(_syntaxInt,MakeName("x"), ConstCreater(5));
         var input = MakeRoot(vardecl);    
         var expected = CreateBoundProgram(
             new BoundVarDeclaration(vardecl, 
@@ -84,8 +86,8 @@ public class BinderTests
 
         //Some funky fluent assertions happen when using "BeEquivalentTo" on the boundProgram
         //boundProgram.Should().BeEquivalentTo(expected, opt => opt.RespectingRuntimeTypes());
-        boundProgram.GlobalVariables.Should().BeEquivalentTo(expected.GlobalVariables, opt => opt.RespectingRuntimeTypes());
-        boundProgram.Entry.Should().BeEquivalentTo(expected.Entry, opt => opt.RespectingRuntimeTypes());
+        boundProgram.GlobalVariables.Should().BeEquivalentTo(expected.GlobalVariables);
+        boundProgram.Entry.Should().BeEquivalentTo(expected.Entry);
         _diag.Should().BeEmpty();
     }
 
@@ -100,7 +102,7 @@ public class BinderTests
                         ConstCreater(5)
                     },
                     MakeToken(TBracketRight,1,1));
-        var varDecl = new VarDeclaration(_syntaxInt,MakeVariableToken("x"),rhs);
+        var varDecl = new VarDeclaration(_syntaxInt,MakeName("x"),rhs);
         var input = MakeRoot(varDecl);
         var rhsType = _binderTypeScope.GetOrCreateListType(TypeSymbol.Int);
         var expected = CreateBoundProgram(
@@ -115,7 +117,7 @@ public class BinderTests
 
         var boundProgram = _binder.BindProgram(input);
 
-        boundProgram.Should().NotBeEquivalentTo(expected, opt => opt.RespectingRuntimeTypes());
+        boundProgram.Should().NotBeEquivalentTo(expected);
         _diag.Should().BeEquivalentTo(expectedErrorBag);
     }
 
@@ -138,7 +140,7 @@ public class BinderTests
     public void BindAccessToUndeclaredVariable()
     {
         //x;
-        var nameAccess = new NameAccess(MakeToken(TIdentifier,0,0,"x"));
+        var nameAccess = new NameAccess(Factory.Name("x", new TextLocation(0,0)));
         var accessExpr = new AccessExpression(nameAccess);
         var exprStmnt = new ExprStatement(accessExpr);
         var input = MakeRoot(exprStmnt);
@@ -150,8 +152,8 @@ public class BinderTests
         var boundProgram = _binder.BindProgram(input);
 
         
-        boundProgram.GlobalVariables.Should().BeEquivalentTo(expected.GlobalVariables, opt => opt.RespectingRuntimeTypes());
-        boundProgram.Entry.Should().BeEquivalentTo(expected.Entry, opt => opt.RespectingRuntimeTypes());
+        boundProgram.GlobalVariables.Should().BeEquivalentTo(expected.GlobalVariables);
+        boundProgram.Entry.Should().BeEquivalentTo(expected.Entry);
         _diag.Should().BeEquivalentTo(expectedErrorBag);
     }
 

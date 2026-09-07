@@ -4,7 +4,7 @@ using WarmLangCompiler.Binding;
 using WarmLangCompiler.Symbols;
 using WarmLangCompiler.Binding.Lower;
 using WarmLangCompiler.Binding.BoundAccessing;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangUtility.ErrorReporting;
 using static WarmLangCompiler.Binding.BoundBinaryOperatorKind;
 using static WarmLangCompiler.ILGen.EmitterTypeSymbolHelpers;
 
@@ -545,9 +545,6 @@ public sealed class Emitter
             case BoundConstantExpression bound:
                 EmitConstantExpression(processor, bound);
                 break;
-            case BoundNullExpression:
-                processor.Emit(OpCodes.Ldnull);
-                break;
             case BoundLambdaExpression lExpr:
                 EmitLambdaExpression(processor, lExpr);
                 break;
@@ -1034,19 +1031,23 @@ public sealed class Emitter
 
         if (bound.Type == TypeSymbol.String)
         {
-            processor.Emit(OpCodes.Ldstr, bound.Constant.GetCastValue<string>());
+            processor.Emit(OpCodes.Ldstr, bound.Constant.GetTypedValue<string>());
         }
         if (bound.Type == TypeSymbol.Bool)
         {
-            if (bound.Constant.GetCastValue<bool>())
+            if (bound.Constant.GetTypedValue<bool>())
                 processor.Emit(OpCodes.Ldc_I4_1);
             else
                 processor.Emit(OpCodes.Ldc_I4_0);
         }
         if (bound.Type == TypeSymbol.Int)
         {
-            var val = bound.Constant.GetCastValue<int>();
+            var val = bound.Constant.GetTypedValue<int>();
             processor.Emit(OpCodes.Ldc_I4, val);
+        }
+        if (bound.Type == TypeSymbol.Null)
+        {
+            processor.Emit(OpCodes.Ldnull);
         }
     }
 

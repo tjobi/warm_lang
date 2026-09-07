@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using WarmLangCompiler.Symbols;
 using WarmLangLexerParser;
+using WarmLangUtility;
 
 namespace WarmLangCompiler.Binding;
 

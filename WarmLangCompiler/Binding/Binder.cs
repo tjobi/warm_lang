@@ -5,8 +5,11 @@ using WarmLangCompiler.Binding.ControlFlow;
 using WarmLangCompiler.Binding.Lower;
 using WarmLangCompiler.Binding.BoundAccessing;
 using WarmLangCompiler.Symbols;
-using WarmLangLexerParser.AST;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangAST.Parsed;
+using WarmLangUtility.ErrorReporting;
+using WarmLangAST.Parsed.NameAccess;
+using WarmLangAST;
+using WarmLangUtility;
 
 public sealed class Binder
 {
@@ -391,7 +394,7 @@ public sealed class Binder
     {
         if (_functionStack.Count == 0)
         {
-            _diag.ReportCannotReturnOutsideFunction(ret.ReturnToken);
+            _diag.ReportCannotReturnOutsideFunction(ret.ReturnLocation);
             return new BoundErrorStatement(ret);
         }
         var function = _functionStack.Peek();
@@ -401,7 +404,7 @@ public sealed class Binder
         {
             if (ret.Expression is not null)
             {
-                _diag.ReportReturnWithValueInVoidFunction(ret.ReturnToken, function);
+                _diag.ReportReturnWithValueInVoidFunction(ret.ReturnLocation, function);
                 return new BoundErrorStatement(ret);
             }
         }
@@ -410,7 +413,7 @@ public sealed class Binder
             //we're in a function that returns some value
             if (ret.Expression is null) //if the return does not contain such a value uh oh
             {
-                _diag.ReportReturnIsMissingExpression(ret.ReturnToken, function.ReturnType);
+                _diag.ReportReturnIsMissingExpression(ret.ReturnLocation, function.ReturnType);
                 return new BoundErrorStatement(ret);
             }
             expr = BindTypeConversion(ret.Expression, function.ReturnType);
@@ -442,7 +445,6 @@ public sealed class Binder
             ConstExpression ce => BindConstantExpression(ce),
             AssignmentExpression assignment => BindAssignmentExpression(assignment),
             ObjectInitExpression se => BindObjectInitExpression(se),
-            NullExpression @null => BindNullExpression(@null),
             FuncTypeApplication application => BindFuncTypeApplication(application, expectCallable),
             LambdaExpression expr => BindLambdaExpression(expr, expectedType),
             ErrorExpression => new BoundErrorExpression(expression),
@@ -501,7 +503,7 @@ public sealed class Binder
     private SpecializedFunctionSymbol CreateSpecializedFunction(
         FunctionTypeInformation funcInfo,
         FunctionSymbol specalizedFrom,
-        WarmLangLexerParser.TextLocation location,
+        TextLocation location,
         List<TypeSymbol>? typeArguments = null
     )
     {
@@ -573,7 +575,7 @@ public sealed class Binder
         //We have reached a cast 'bool(25)' or 'int(true)' or 'string(2555)'
         if (ce.Arguments.Count == 1 && ce.Called is AccessPredefinedType predefined)
         {
-            var predefinedType = _typeScope.GetTypeOrErrorType(predefined.Syntax);
+            var predefinedType = _typeScope.GetTypeOrErrorType(predefined.Type);
             return BindTypeConversion(ce.Arguments[0], predefinedType, allowExplicit: true);
         }
         var funcTypeInfo = BindAccessToCallableExpression(ce.Called, out var accessToCall, out var calledFuncSymbol);
@@ -715,7 +717,7 @@ public sealed class Binder
                 }
             case AccessPredefinedType predefined:
                 {
-                    var type = _typeScope.GetTypeOrErrorType(predefined.Syntax);
+                    var type = _typeScope.GetTypeOrErrorType(predefined.Type);
                     return new BoundPredefinedTypeAccess(type);
                 }
             case MemberAccess ma:
@@ -923,9 +925,10 @@ public sealed class Binder
     {
         var type = ce.Value switch
         {
-            int => TypeSymbol.Int,
-            bool => TypeSymbol.Bool,
-            string => TypeSymbol.String,
+            IntConstant => TypeSymbol.Int,
+            BoolConstant => TypeSymbol.Bool,
+            StringConstant => TypeSymbol.String,
+            NullConstant => TypeSymbol.Null,
             _ => throw new NotImplementedException($"'{nameof(BindConstantExpression)}' doesn't know about '{ce.Value}'"),
         };
         return new BoundConstantExpression(ce, type);
@@ -1004,9 +1007,6 @@ public sealed class Binder
 
         return new BoundLambdaExpression(expr, lambdaSymbol);
     }
-
-    private static BoundExpression BindNullExpression(NullExpression @null)
-        => new BoundNullExpression(@null);
 
     private BoundExpression BindTypeConversion(ExpressionNode expr, TypeSymbol to, bool allowExplicit = false)
     {

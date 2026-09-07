@@ -1,7 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
-using WarmLangLexerParser.AST;
-using WarmLangLexerParser.AST.TypeSyntax;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangAST;
+using WarmLangAST.Parsed;
+using WarmLangAST.Typs;
+using WarmLangAST.Parsed.NameAccess;
+using WarmLangUtility.ErrorReporting;
 using static WarmLangLexerParser.TokenKind;
 
 namespace WarmLangLexerParser;
@@ -103,9 +105,9 @@ public class Parser
     private TopLevelNode ParseTypeDeclaration()
     {
         var typeToken = NextToken();
-        var nameToken = MatchKind(TIdentifier);
+        var nameToken = ParseName();
 
-        List<TypeSyntaxParameterType>? typeParams = null;
+        List<TParameter>? typeParams = null;
         if (Current.Kind == TLessThan) typeParams = ParseTypeParameters();
 
         MatchKind(TEqual);
@@ -124,7 +126,7 @@ public class Parser
         while (NotEndOfFile && Current.Kind != TCurRight)
         {
             var type = ParseType();
-            var name = MatchKind(TIdentifier);
+            var name = ParseName();
             fields.Add(new(type, name));
             var semicolon = MatchKind(TSemiColon);
         }
@@ -229,7 +231,7 @@ public class Parser
         return new BlockStatement(open, statements, close);
     }
 
-    private StatementNode ParseVariableDeclaration(TypeSyntaxNode? type)
+    private StatementNode ParseVariableDeclaration(Typ? type)
     {
         TextLocation loc;
         if (type is null)
@@ -241,7 +243,7 @@ public class Parser
         {
             loc = type.Location;
         }
-        var name = MatchKind(TIdentifier);
+        var name = ParseName();
         var equal = NextToken(); // throw away the '='
         var rhs = ParseExpression(); //Parse the right hand side of a "int x = rhs"
         var semicolon = MatchKind(TSemiColon);
@@ -263,7 +265,7 @@ public class Parser
             currentToken -= consumedTokens;
         }
 
-        var name = MatchKind(TIdentifier);
+        var name = ParseName();
 
         //case id<T>()
         var typeParams = ParseTypeParameters();
@@ -271,7 +273,7 @@ public class Parser
         var _ = MatchKind(TParLeft);
         //Params are tuples of:  "function myFunc(int x, int y)" -> (int, x) -> (ParameterType, ParameterName)
         var parameters = ParseParameterList();
-        TypeSyntaxNode? returnType = null;
+        Typ? returnType = null;
         if (Current.Kind != TCurLeft)
         {
             returnType = ParseType();
@@ -280,16 +282,16 @@ public class Parser
         return new FuncDeclaration(toExtend, funcKeyword, name, typeParams, parameters, returnType, body);
     }
 
-    private List<TypeSyntaxParameterType> ParseTypeParameters()
+    private List<TParameter> ParseTypeParameters()
     {
-        var typeParams = new List<TypeSyntaxParameterType>();
+        var typeParams = new List<TParameter>();
         if (Current.Kind == TLessThan)
         {
             var openAngle = NextToken();
             var parseTypeParameters = true;
             while (parseTypeParameters && NotEndOfFile)
             {
-                var typeParamName = MatchKind(TIdentifier);
+                var typeParamName = ParseName();
                 typeParams.Add(new(typeParamName));
                 if (Current.Kind == TComma) { NextToken(); }
                 else parseTypeParameters = false;
@@ -299,9 +301,9 @@ public class Parser
         return typeParams;
     }
 
-    private List<(TypeSyntaxNode, SyntaxToken)> ParseParameterList()
+    private List<(Typ, LocatableName)> ParseParameterList()
     {
-        List<(TypeSyntaxNode, SyntaxToken)> paramNames = new();
+        List<(Typ, LocatableName)> paramNames = [];
         if (Current.Kind == TParRight)
         {
             var parClose = NextToken();
@@ -314,7 +316,7 @@ public class Parser
                 && NotEndOfFile)
         {
             var paramType = ParseType();
-            var paramName = MatchKind(TIdentifier);
+            var paramName = ParseName();
             paramNames.Add((paramType, paramName));
             if (Current.Kind == TComma)
             {
@@ -359,7 +361,7 @@ public class Parser
         //TODO: Precdence check unecessary?
         if (Current.Kind.IsPrefixUnaryOperator())
         {
-            var op = NextToken();
+            var op = ParseOperator();
             var expr = ParseSubExpression(precedence);
             left = new UnaryExpression(op, expr);
         }
@@ -376,7 +378,7 @@ public class Parser
         {
             case TEqual:
                 {
-                    var op = NextToken();
+                    var op = ParseOperator();
                     var rhs = ParseSubExpression();
                     return new AssignmentExpression(left, op, rhs);
                 }
@@ -394,11 +396,22 @@ public class Parser
             {
                 break;
             }
-            var operatorToken = NextToken();
+            var operatorToken = ParseOperator();
             var right = ParseSubExpression(precedence);
             left = new BinaryExpression(left, operatorToken, right);
         }
         return left;
+    }
+
+    private Operator ParseOperator()
+    {
+        var opToken = NextToken();
+        if (!opToken.Kind.TryToOperator(out var op))
+        {
+            _diag.ReportInvalidOperator(opToken);
+            return new Operator(OperatorKind.UnknownOp, opToken.Location);
+        }
+        return new Operator(op, opToken.Location);
     }
 
     private ExpressionNode ParsePrimaryExpression()
@@ -417,7 +430,7 @@ public class Parser
             case TNull:
                 {
                     var nullToken = NextToken();
-                    res = new NullExpression(nullToken);
+                    res = new ConstExpression(new NullConstant(nullToken.Location));
                 }
                 break;
             case TParLeft:
@@ -440,7 +453,7 @@ public class Parser
                     res = ParseListInitializtionExpression();
                 }
                 break;
-            case TBool or TInt or TString:
+            case TokenKind.TBool or TokenKind.TInt or TokenKind.TString:
                 {
                     var typeToken = ParseType();
                     res = new AccessExpression(new AccessPredefinedType(typeToken));
@@ -448,7 +461,7 @@ public class Parser
                 break;
             case TIdentifier:
                 {
-                    var nameToken = NextToken();
+                    var nameToken = ParseName();
                     res = new AccessExpression(new NameAccess(nameToken));
                 }
                 break;
@@ -503,7 +516,7 @@ public class Parser
                 case TDot:
                     {
                         var dot = MatchKind(TDot);
-                        var member = MatchKind(TIdentifier);
+                        var member = ParseName();
                         var memberAcess = new MemberAccess(AccessFromExpression(res), member);
                         res = new AccessExpression(memberAcess);
                     }
@@ -525,7 +538,15 @@ public class Parser
     private ExpressionNode ParseConstExpression()
     {
         var token = NextToken();
-        return new ConstExpression(token);
+        var cst = token.Kind switch
+        {
+            TTrue => Constant.FromValue(true, token),
+            TFalse => Constant.FromValue(false, token),
+            TConst => Constant.FromValue(token.IntValue!, token),
+            TStringLiteral => Constant.FromValue(token.Name!, token),
+            _ => throw new Exception($"Parser doesn't know how to parse {token.Kind} as a constant")
+        };
+        return new ConstExpression(cst);
     }
 
     private ExpressionNode ParseListInitializtionExpression()
@@ -558,7 +579,7 @@ public class Parser
     {
         var open = MatchKind(TBracketLeft);
         var close = MatchKind(TBracketRight);
-        TryParseType(out TypeSyntaxNode? type);
+        TryParseType(out Typ? type);
         return new ListInitExpression(open, close, type);
     }
 
@@ -595,11 +616,11 @@ public class Parser
         MatchKind(TNew);
         var nameToken = ParseType(); //MatchKind(TIdentifier);
         var curLeft = MatchKind(TCurLeft);
-        var values = new List<(SyntaxToken, ExpressionNode)>();
+        var values = new List<(LocatableName, ExpressionNode)>();
         var isReading = Current.Kind != TCurRight;
         while (NotEndOfFile && isReading)
         {
-            var lhs = MatchKind(TIdentifier);
+            var lhs = ParseName();
             MatchKind(TEqual);
             var rhs = ParseExpression();
             values.Add((lhs, rhs));
@@ -609,15 +630,15 @@ public class Parser
         return new ObjectInitExpression(nameToken, curLeft, values, curRight);
     }
 
-    private TypeSyntaxNode ParseType()
+    private Typ ParseType()
     {
         if (!TryParseType(out var type, out _, force: true))
             throw new Exception($"{nameof(ParseType)} - failed to parse a type. Something is wrong with the parser");
         return type!;
     }
 
-    private bool TryParseType([NotNullWhen(true)] out TypeSyntaxNode? type) => TryParseType(out type, out var _);
-    private bool TryParseType([NotNullWhen(true)] out TypeSyntaxNode? type, out int consumedTokens, bool force = false)
+    private bool TryParseType([NotNullWhen(true)] out Typ? type) => TryParseType(out type, out var _);
+    private bool TryParseType([NotNullWhen(true)] out Typ? type, out int consumedTokens, bool force = false)
     {
         var checkpoint = currentToken;
         consumedTokens = 0;
@@ -627,14 +648,31 @@ public class Parser
             return false;
         }
         var typeToken = MatchKinds(TokenKindExtension.GetPossibleTypeKinds());
-        type = TypeSyntaxNode.FromSyntaxToken(typeToken);
+
+
+        static Typ FromSyntaxToken(SyntaxToken token)
+        {
+            if(!token.Kind.IsPossibleType())
+                return new BadTyp(token.Location);
+            return token.Kind switch
+            {
+                TokenKind.TInt => new TInt(token.Location),
+                TokenKind.TBool => new TBool(token.Location),
+                TokenKind.TString => new TString(token.Location),
+                TIdentifier => new TName(token.ToName()), //user-defined types
+                //fine to throw an exception here, means we need to implement another case 
+                _ => throw new NotImplementedException($"{nameof(Typ)} doesn't recognize {token.Kind} yet")
+            };
+        }
+
+        type = FromSyntaxToken(typeToken);
 
         if (Current.Kind == TLessThan) //Parse: type<
         {
             if (TryParseTypeArguments(out var typeArgs))
             {
                 var (angleOpen, typeArguments, angleClose) = typeArgs.Value;
-                type = new TypeSyntaxTypeApplication(type, angleOpen, typeArguments, angleClose);
+                type = new TApp(type, angleOpen, typeArguments, angleClose);
             }
         }
 
@@ -656,13 +694,13 @@ public class Parser
                 bracketClose = NextToken();
             }
             var location = TextLocation.FromTo(typeToken.Location, bracketClose.Location);
-            type = new TypeSyntaxList(location, type);
+            type = new TList(location, type);
         }
         consumedTokens = currentToken - checkpoint;
         return true;
     }
 
-    private bool IsStartOfVariableDeclaration([NotNullWhen(true)] out TypeSyntaxNode? type)
+    private bool IsStartOfVariableDeclaration([NotNullWhen(true)] out Typ? type)
     {
         type = null;
         var checkpoint = currentToken;
@@ -680,7 +718,7 @@ public class Parser
     private static Access AccessFromExpression(ExpressionNode expr) => expr is AccessExpression ae ? ae.Access : new ExprAccess(expr);
 
     private bool TryParseTypeArguments(
-        [NotNullWhen(true)] out (SyntaxToken AngleOpen, List<TypeSyntaxNode> TypeArguments, SyntaxToken AngleClose)? res,
+        [NotNullWhen(true)] out (SyntaxToken AngleOpen, List<Typ> TypeArguments, SyntaxToken AngleClose)? res,
         TokenKind? end = null
     )
     {
@@ -689,9 +727,9 @@ public class Parser
         if (Current.Kind != TLessThan) return false;
 
         var openAngle = NextToken();
-        var typeParams = new List<TypeSyntaxNode>();
+        var typeParams = new List<Typ>();
         var ateSome = false;
-        while (TryParseType(out TypeSyntaxNode? type) && NotEndOfFile)
+        while (TryParseType(out Typ? type) && NotEndOfFile)
         {
             typeParams.Add(type);
             ateSome = true;
@@ -731,7 +769,7 @@ public class Parser
     private ExpressionNode ParseLambdaExpression()
     {
         //We could probably split here into specified vs. not, but let's just use null for that ?
-        var parameters = new List<(TypeSyntaxNode?, SyntaxToken)>();
+        var parameters = new List<(Typ?, LocatableName)>();
         var openPar = MatchKind(TParLeft);
         var depth = 1;
         var isReading = true;
@@ -741,10 +779,9 @@ public class Parser
             if (Current.Kind is TParRight && --depth == 0) break;
 
             //Provide a prettier error message here - if a user puts (a,b,c,) => ... 
-            TypeSyntaxNode? type = null;
+            Typ? type = null;
             if (Peek(1).Kind is not TComma and not TParRight && TryParseType(out type)) { }
-            var name = MatchKind(TIdentifier);
-            if(name.Kind is not TBadToken) parameters.Add((type, name));
+            if (TryParseName(out var name)) parameters.Add((type, name));
             if (Current.Kind is not TComma) isReading = false;
             else
             {
@@ -771,5 +808,25 @@ public class Parser
 
         var location = TextLocation.FromTo(openPar.Location, lambdaBody.Location);
         return new LambdaExpression(location, parameters, lambdaBody);
+    }
+
+    public LocatableName ParseName()
+    {
+        var nameToken = MatchKind(TIdentifier);
+        if (nameToken is { Kind: TIdentifier, Name: not null })
+            return new LocatableName(nameToken.Name!, nameToken.Location);
+        return new LocatableName(string.Empty, nameToken.Location);
+    }
+
+    public bool TryParseName([NotNullWhen(true)] out LocatableName? name)
+    {
+        if (Current.Kind == TIdentifier)
+        {
+            var nameToken = NextToken();
+            name = nameToken.ToName();
+            return true;
+        }
+        name = null;
+        return false;
     }
 }

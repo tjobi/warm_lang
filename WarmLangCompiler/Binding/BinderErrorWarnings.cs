@@ -1,31 +1,30 @@
+using WarmLangAST;
 using WarmLangCompiler.Symbols;
 using WarmLangLexerParser;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangUtility;
+using WarmLangUtility.ErrorReporting;
 
 namespace WarmLangCompiler.Binding;
 
 internal static class BinderErrorWarnings
 {
-    internal static void ReportBinaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, SyntaxToken op, TypeSymbol left, TypeSymbol right)
+    internal static void ReportBinaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, Operator op, TypeSymbol left, TypeSymbol right)
     {
         var message = $"Operator '{op.Kind.AsString()}' cannot be applied to type '{left.Name}' and '{right.Name}' ";
         bag.Report(message, true, loc);
     }
 
-    internal static void ReportUnaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, SyntaxToken op, TypeSymbol left)
+    internal static void ReportUnaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, Operator op, TypeSymbol left)
     {
         var message = $"Operator '{op.Kind.AsString()}' cannot be applied to type '{left.Name}'";
         bag.Report(message, true, loc);
     }
 
-    internal static void ReportNameAlreadyDeclared(this ErrorWarrningBag bag, TextLocation location, string name)
+    internal static void ReportNameAlreadyDeclared(this ErrorWarrningBag bag, LocatableName name)
     {
         var message = $"A variable, function, or type named '{name}' is already defined in this scope";
-        bag.Report(message, true, location);
+        bag.Report(message, true, name.Location);
     }
-
-    internal static void ReportNameAlreadyDeclared(this ErrorWarrningBag bag, SyntaxToken token)
-    => ReportNameAlreadyDeclared(bag, token.Location, token.Name!);
 
     internal static void ReportTypeAlreadyDeclared(this ErrorWarrningBag bag, TextLocation location, string name)
     {
@@ -41,7 +40,7 @@ internal static class BinderErrorWarnings
 
     internal static void ReportNameDoesNotExist(this ErrorWarrningBag bag, SyntaxToken name) => ReportNameDoesNotExist(bag, name.Location, name.Name!);
 
-    internal static void ReportParameterDuplicateName(this ErrorWarrningBag bag, SyntaxToken name)
+    internal static void ReportParameterDuplicateName(this ErrorWarrningBag bag, LocatableName name)
     {
         var message = $"The parameter '{name.Name}' is a duplicate";
         bag.Report(message, true, name.Location);
@@ -78,13 +77,13 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportCannotReturnOutsideFunction(this ErrorWarrningBag bag, SyntaxToken retToken)
+    internal static void ReportCannotReturnOutsideFunction(this ErrorWarrningBag bag, ILocatable retLocation)
     {
         var message = $"Invalid 'return' outside of function body";
-        bag.Report(message, true, retToken.Location);
+        bag.Report(message, true, retLocation.Location);
     }
 
-    internal static void ReportReturnIsMissingExpression(this ErrorWarrningBag bag, SyntaxToken retToken, TypeSymbol expectedType)
+    internal static void ReportReturnIsMissingExpression(this ErrorWarrningBag bag, ILocatable retToken, TypeSymbol expectedType)
     {
         var message = $"The return requires an expression of type '{expectedType}'";
         bag.Report(message, true, retToken.Location);
@@ -96,7 +95,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, function.Location);
     }
 
-    internal static void ReportReturnWithValueInVoidFunction(this ErrorWarrningBag bag, SyntaxToken retToken, FunctionSymbol function)
+    internal static void ReportReturnWithValueInVoidFunction(this ErrorWarrningBag bag, ILocatable retToken, FunctionSymbol function)
     {
         var message = $"The function '{function}' returns void, so the return keyword must not be followed by an expression";
         bag.Report(message, true, retToken.Location);
@@ -144,7 +143,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportLocalMemberFuncDeclaration(this ErrorWarrningBag bag, SyntaxToken funcNameToken, TextLocation typeLocation, TypeSymbol type)
+    internal static void ReportLocalMemberFuncDeclaration(this ErrorWarrningBag bag, LocatableName funcNameToken, TextLocation typeLocation, TypeSymbol type)
     {
         var message = $"Function members cannot be declared in a local scope, move '{type}.{funcNameToken.Name}' outside of function body";
         bag.Report(message, true, TextLocation.FromTo(typeLocation, funcNameToken.Location));
@@ -180,7 +179,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, loc);
     }
 
-    internal static void ReportTypeHasNoSuchMember(this ErrorWarrningBag bag, TypeSymbol type, SyntaxToken member)
+    internal static void ReportTypeHasNoSuchMember(this ErrorWarrningBag bag, TypeSymbol type, LocatableName member)
     {
         var message = $"The type '{type}' contains no definition for '{member.Name}' (are you sure it is spelt right?)";
         bag.Report(message, true, member.Location);
@@ -220,7 +219,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportCannotAssignVoidToImplicitlyTypedVariable(this ErrorWarrningBag bag, SyntaxToken nameToken, TextLocation location)
+    internal static void ReportCannotAssignVoidToImplicitlyTypedVariable(this ErrorWarrningBag bag, LocatableName nameToken, TextLocation location)
     {
         var message = $"Cannot assign void to implicitly typed variable '{nameToken.Name}'";
         bag.Report(message, true, TextLocation.FromTo(nameToken.Location, location));

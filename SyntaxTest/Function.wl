@@ -1,6 +1,6 @@
 function f(int y, int z) int
 { 
-    y + z;
+    return y + z;
 }
-
-f(2 + 5, 10);
+var res = string(f(2 + 5, 10));
+stdWrite(res + "\n");

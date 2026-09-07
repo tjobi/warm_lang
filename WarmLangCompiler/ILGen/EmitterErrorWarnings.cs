@@ -1,6 +1,6 @@
 using System.Text;
-using WarmLangLexerParser;
-using WarmLangLexerParser.ErrorReporting;
+using WarmLangUtility.ErrorReporting;
+using WarmLangUtility;
 
 namespace WarmLangCompiler.ILGen;
 

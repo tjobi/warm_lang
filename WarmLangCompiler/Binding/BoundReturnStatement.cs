@@ -1,5 +1,5 @@
 using System.Text;
-using WarmLangLexerParser.AST;
+using WarmLangAST.Parsed;
 
 namespace WarmLangCompiler.Binding;
 
