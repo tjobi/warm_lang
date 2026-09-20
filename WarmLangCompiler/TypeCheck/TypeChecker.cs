@@ -9,7 +9,6 @@ using WarmLangAST.Parsed.NameAccess;
 using WarmLangAST;
 using WarmLangCompiler.Builtins;
 using WarmLangUtility;
-using WarmLangCompiler.ILGen;
 
 namespace WarmLangCompiler.TypeCheck;
 
@@ -609,9 +608,9 @@ public sealed class TypeChecker
         }
 
         var funLocals = PushVarScope();
+        _functionStack.Push(func);
         TypedBlockStatement body;
         {
-            _functionStack.Push(func);
             foreach(var param in paramss)
             {
                 if(!funLocals.TryAdd(param.Name, param))
@@ -621,6 +620,7 @@ public sealed class TypeChecker
             }
             body = TypeCheckBlock(function.Body, pushScope: false);
         }
+        _functionStack.Pop();
         PopVarScope();
         _context.PopTypeParameters(scopeToken);
 
@@ -634,7 +634,7 @@ public sealed class TypeChecker
         var rhs = TypeCheckExpression(decl.RightHandSide);
         if (decl.Type is null && rhs.Type is TVoid)
             _diag.ReportCannotAssignVoidToImplicitlyTypedVariable(decl.Identifier, rhs.Location);
-        
+
         var name = decl.Identifier;
         var var = new LocalVariable(name, rhs.Type, decl.Identifier.Location);
         if (decl.Type is not null)

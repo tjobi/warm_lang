@@ -937,7 +937,9 @@ public class Emitter
         {
             processor.Emit(OpCodes.Dup);
             EmitExpression(processor, expr);
-            processor.Emit(OpCodes.Stfld, runtimeInfo.Fields[mSymbol.Name]);
+            var fieldReference = runtimeInfo.Fields[mSymbol.Name];
+            fieldReference = _cilTypeManager.GetSpecializedField(typeInfo, init.Type, fieldReference);
+            processor.Emit(OpCodes.Stfld, fieldReference);
         }
     }
 
@@ -1039,7 +1041,7 @@ public class Emitter
         {
             //TODO: Revisit when member functions can be declared on the type declaration
             if (member is not MemberField f) continue;
-            var memberType = _cilTypeManager.GetType(member.Type, typeDef);
+            var memberType = _cilTypeManager.GetType(member.Type, owner: typeDef);
             var fieldDef = new FieldDefinition(f.Name, FIELD_ATTRIBUTES, memberType);
             memberFields[member.Name] = fieldDef;
             typeDef.Fields.Add(fieldDef);

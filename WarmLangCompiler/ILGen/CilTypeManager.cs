@@ -81,7 +81,7 @@ public sealed class CilTypeManager
                     return gp;
                 }
             case TFun f:
-                return GetCilFuncType(f);
+                return GetCilFuncType(f, owner);
             default:
                 throw new NotImplementedException($"{nameof(CilTypeManager)}.{nameof(GetType)} - compiler bug know what to do with {type}");
         }
@@ -188,25 +188,27 @@ public sealed class CilTypeManager
         return ctx.TryGetType(type, out result);
     }
 
-    private TypeReference GetCilFuncType(TFun type)
+    private TypeReference GetCilFuncType(TFun type, IGenericParameterProvider? owner = null)
     {
         IEnumerable<Typ>? cilFuncTypeGenericArgs = type.ParameterTypes;
         var isAction = ctx.Equality(type.ReturnType, Typ.WithNoLocation.Void);
         var paramCount = type.ParameterTypes.Count;
-
-        if (isAction
-            && !actionTypecache.TryGetValue(paramCount, out TypeReference? res))
+        TypeReference? res = null;
+        if (isAction)
         {
-            var actionTypeString = paramCount > 0
-                                          ? ("System.Action`" + paramCount)
-                                          : "System.Action";
-            var baseActionType = mscorlib.Modules
-                                        .FirstOrDefault(m => m.GetType(actionTypeString) is not null)?
-                                        .GetType(actionTypeString);
+            if (!actionTypecache.TryGetValue(paramCount, out res))
+            {
+                var actionTypeString = paramCount > 0
+                                            ? ("System.Action`" + paramCount)
+                                            : "System.Action";
+                var baseActionType = mscorlib.Modules
+                                            .FirstOrDefault(m => m.GetType(actionTypeString) is not null)?
+                                            .GetType(actionTypeString);
 
-            if (baseActionType is null)
-                throw new NotImplementedException($"Compiler bug - couldn't retrieve {actionTypeString} type from mscorlib");
-            res = actionTypecache[paramCount] = assemblyDef.MainModule.ImportReference(baseActionType);
+                if (baseActionType is null)
+                    throw new NotImplementedException($"Compiler bug - couldn't retrieve {actionTypeString} type from mscorlib");
+                res = actionTypecache[paramCount] = assemblyDef.MainModule.ImportReference(baseActionType);
+            }
         }
         else //then it must be a Func<...> type
         {
@@ -225,7 +227,7 @@ public sealed class CilTypeManager
         }
 
         if (cilFuncTypeGenericArgs is not null)
-            res = res.MakeGenericInstanceType([.. cilFuncTypeGenericArgs.Select(t => GetType(t))]);
+            res = res.MakeGenericInstanceType([.. cilFuncTypeGenericArgs.Select(t => GetType(t, owner))]);
  
         return res;
     }

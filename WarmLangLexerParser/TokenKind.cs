@@ -25,7 +25,9 @@ public enum TokenKind
     TType, TNew, TNull,
 
     //"Kind of construct?"
-    TConst, TInt, TBool, TString, TStringLiteral,
+    TConst,
+    TInt, TBool, TString, TVoid, 
+    TStringLiteral,
     TIdentifier, //Variable names, function names...
     TArray,
 }

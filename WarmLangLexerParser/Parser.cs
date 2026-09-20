@@ -658,7 +658,8 @@ public class Parser
             {
                 TokenKind.TInt => Typ.Int(token.Location),
                 TokenKind.TBool => Typ.Bool(token.Location),
-                TokenKind.TString => Typ.String(token.Location),
+                TokenKind.TString => Typ.String(token.Location), 
+                TokenKind.TVoid => Typ.Void(token.Location),
                 TIdentifier => Typ.Name(token.ToName()), //user-defined types
                 //fine to throw an exception here, means we need to implement another case 
                 _ => throw new NotImplementedException($"{nameof(Typ)} doesn't recognize {token.Kind} yet")
@@ -673,7 +674,15 @@ public class Parser
             {
                 var (angleOpen, typeArguments, angleClose) = typeArgs.Value;
                 var loc = TextLocation.FromTo(typeToken, angleClose);
-                type = Typ.App(type,typeArguments, loc);
+                if (type is TName {Name: "Func"})
+                {
+                    if (typeArguments.Count == 1)
+                        type = Typ.Fun(typeArguments[0], Enumerable.Empty<Typ>(), loc);
+                    else 
+                        type = Typ.Fun(typeArguments[^1], typeArguments[..^1], loc);
+                }
+                else 
+                    type = Typ.App(type, typeArguments, loc);
             }
         }
 

@@ -41,6 +41,7 @@ public static class TokenKindExtension
         TBool => true,
         TIdentifier => true,
         TString => true,
+        TVoid => true,
         _ => false,
     };
 
