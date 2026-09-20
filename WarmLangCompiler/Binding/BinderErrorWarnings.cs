@@ -66,10 +66,12 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportFunctionCallMismatchArguments(this ErrorWarrningBag bag, TextLocation location, string name, int expectedNumArgs, int realNumArgs)
+    internal static void ReportFunctionCallMismatchArguments(this ErrorWarrningBag bag, TextLocation location, int expectedNumArgs, int realNumArgs, string? name = null)
     {
         //TODO: Go through the arguments, and find the ones that are missing.
-        var message = $"Function '{name}' expected {expectedNumArgs} arguments but got {realNumArgs}";
+        string message;
+        if (name is not null) message = $"Function '{name}' expected {expectedNumArgs} arguments but got {realNumArgs}";
+        else message = $"Called a function type expected {expectedNumArgs} arguments but got {realNumArgs}";
         bag.Report(message, true, location);
     }
 

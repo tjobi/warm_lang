@@ -452,33 +452,33 @@ public sealed class TypeChecker
         if (ce.Arguments is [var x] && ce.Called is AccessPredefinedType t)
             return TypeCheckTypeCast(ce, t.Type, x);
         
-        var (acc, f) = TypeCheckAccessCallable(ce.Called);
+        var (acc, ftype, f) = TypeCheckAccessCallable(ce.Called);
 
-        if (acc is null || f is null)
+        if (acc is TypedInvalidAccess || ftype is null)
             return new TypedErrorExpression(ce);
 
-        if (f.OwnerType is {} owner) 
+        if (f is { OwnerType: {} owner})
             return TypeCheckMethodCall(ce, acc, f, owner);
         
-        var argsCount = f.Parameters.Length;
+        var argsCount = ftype.ParameterTypes.Count;
         if (argsCount != ce.Arguments.Count)
         {
-            _diag.ReportFunctionCallMismatchArguments(ce.Location, f.Name, argsCount, ce.Arguments.Count);
+            _diag.ReportFunctionCallMismatchArguments(ce.Location, argsCount, ce.Arguments.Count, name: f?.Name);
             return new TypedErrorExpression(ce);
         }
 
-        var typedArgs = ce.Arguments.Zip(f.Parameters, (arg, param) => CheckExpression(arg, param.Type)).ToImmutableArray();
+        var typedArgs = ce.Arguments.Zip(ftype.ParameterTypes, CheckExpression).ToImmutableArray();
 
-        if (f is FunctionTypeApp fta)
+        if (f is FunctionTypeApp {TypeArguments: var typeArgs})
         {
-            if (fta.TypeArguments.Any(targ => targ is TVoid))
+            if (typeArgs.Any(targ => targ is TVoid))
             {
                 _diag.ReportFunctionIllegalVoidTypeArgument(f, ce.Location);
                 return new TypedErrorExpression(ce);
             }
         }
         
-        return new TypedCallExpression(ce, acc, typedArgs, f.ReturnType, []);
+        return new TypedCallExpression(ce, acc, typedArgs, ftype.ReturnType, []);
     }
 
     private TypedExpression TypeCheckMethodCall(CallExpression ce, TypedAccess acc, Function f, Typ owner)
@@ -486,15 +486,15 @@ public sealed class TypeChecker
         throw new NotImplementedException();
     }
 
-    private (TypedAccess? Acc, Function? Func) TypeCheckAccessCallable(Access called)
+    private (TypedAccess Acc, TFun? FuncType, Function? Func) TypeCheckAccessCallable(Access called)
     {
         var acc = TypeCheckAccess(called);
-        if (acc is TypedInvalidAccess) return (null, null);
+        if (acc is TypedInvalidAccess) return (acc, null, null);
 
-        if (acc.Type is not TFun)
+        if (acc.Type is not TFun ftype)
         {
             _diag.ReportExpectedFunctionName(called.Location);
-            return (null, null);
+            return (acc, null, null);
         }
 
         Function? func = acc switch
@@ -504,7 +504,7 @@ public sealed class TypeChecker
             TypedExprAccess { Expression: TypedFuncTypeApplication f} => f.Specialized,
             _ => null
         };
-        return (acc, func);
+        return (acc, ftype, func);
     }
 
     private TypedExpression TypeCheckTypeCast(CallExpression ce, Typ t, ExpressionNode arg)
@@ -798,6 +798,13 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
                 }
                 CheckType(tfun.ReturnType);
                 break;
+            case TApp tapp:
+                CheckType(tapp.Type);
+                foreach (var targ in tapp.TypeArguments)
+                {
+                    CheckType(targ);
+                }
+                break;
             case TString or TInt or TBool or TVoid or TError or BadTyp or TVar: 
                 break;
             default:
@@ -932,6 +939,7 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             TParameter tp => [tp.Name],
             TFun tf => [.. tf.ParameterTypes.SelectMany(GetFreeTypeVariables), .. GetFreeTypeVariables(tf.ReturnType)],
             TList tl => GetFreeTypeVariables(tl.InnerType),
+            TApp app => [.. GetFreeTypeVariables(app.Type), .. app.TypeArguments.SelectMany(GetFreeTypeVariables)],
             _ => throw new NotImplementedException($"GetFreeTypeVariables not implemented for type {t.GetType().Name}"),
         };
     }

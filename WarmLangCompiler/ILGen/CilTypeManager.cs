@@ -80,6 +80,8 @@ public sealed class CilTypeManager
                         throw new Exception($"Compiler bug - cannot find type parameter {p} in owner {owner}");
                     return gp;
                 }
+            case TFun f:
+                return GetCilFuncType(f);
             default:
                 throw new NotImplementedException($"{nameof(CilTypeManager)}.{nameof(GetType)} - compiler bug know what to do with {type}");
         }
@@ -131,13 +133,13 @@ public sealed class CilTypeManager
         if (methodCache.TryGetValue(signature, out MethodReference? value)) return value;
 
         //FIXME: Should we add some sort of check to make sure only valid "GenericTypeInfo" or "ListTypeInfo" goes here?
-        
+
         //Needs be here because GetType has side effects - it creates TypeReferences ... nasty ;(
         var specializedType = GetType(type);
-        TypeReference baseType = ctx.GetType(type) switch
+        TypeReference baseType = type switch
         {
-            // GenericTypeInfo gt => toCILType[gt.SpecializedFrom],
-            // FunctionTypeInfo f => GetCilFuncType(type, f),
+            TFun f => specializedType, // GetType(type : TFun) returns exactly Func<arg1, arg2,..., returnType> which is needed here
+            TApp tapp => toCILType[tapp.Type], // this is equivalent to 'GenericTypeInfo gt => toCILType[gt.SpecializedFrom]'
             _ => toCILType[type]
         };
 
@@ -178,7 +180,7 @@ public sealed class CilTypeManager
     {
         if (ctx.Equality(type, Typ.WithNoLocation.Error)) return false;
         // return infoOf[type] is ListTypeInfo;
-        return ctx.TryGetType(type, out var info) && info.Type is TName {Name: "list"};
+        return ctx.TryGetType(type, out var info) && info.Type is TName { Name: "list" };
     }
 
     public bool TryGetTypeInfo(Typ type, [NotNullWhen(true)] out TypeInfo? result)
@@ -186,33 +188,30 @@ public sealed class CilTypeManager
         return ctx.TryGetType(type, out result);
     }
 
-    private TypeReference GetCilFuncType(TFun type, Function func)
+    private TypeReference GetCilFuncType(TFun type)
     {
-        IEnumerable<Typ>? genericArgs = null;
-        TypeReference? res;
-        var returnInfo = ctx.GetType(type.ReturnType);
+        IEnumerable<Typ>? cilFuncTypeGenericArgs = type.ParameterTypes;
+        var isAction = ctx.Equality(type.ReturnType, Typ.WithNoLocation.Void);
         var paramCount = type.ParameterTypes.Count;
-        if (ctx.Equality(returnInfo.Type, Typ.WithNoLocation.Void))
-        {
-            var isGeneric = paramCount > 0;
-            if (isGeneric) genericArgs = func.TypeParameters;
-            if (!actionTypecache.TryGetValue(paramCount, out res))
-            {
-                var actionTypeString = isGeneric
-                                       ? ("System.Action`" + paramCount)
-                                       : "System.Action";
-                var baseActionType = mscorlib.Modules
-                                            .FirstOrDefault(m => m.GetType(actionTypeString) is not null)?
-                                            .GetType(actionTypeString);
 
-                if (baseActionType is null)
-                    throw new NotImplementedException($"Compiler bug - couldn't retrieve {actionTypeString} type from mscorlib");
-                res = actionTypecache[paramCount] = assemblyDef.MainModule.ImportReference(baseActionType);
-            }
-        }
-        else
+        if (isAction
+            && !actionTypecache.TryGetValue(paramCount, out TypeReference? res))
         {
-            genericArgs = type.ParameterTypes.Append(func.ReturnType);
+            var actionTypeString = paramCount > 0
+                                          ? ("System.Action`" + paramCount)
+                                          : "System.Action";
+            var baseActionType = mscorlib.Modules
+                                        .FirstOrDefault(m => m.GetType(actionTypeString) is not null)?
+                                        .GetType(actionTypeString);
+
+            if (baseActionType is null)
+                throw new NotImplementedException($"Compiler bug - couldn't retrieve {actionTypeString} type from mscorlib");
+            res = actionTypecache[paramCount] = assemblyDef.MainModule.ImportReference(baseActionType);
+        }
+        else //then it must be a Func<...> type
+        {
+            cilFuncTypeGenericArgs = cilFuncTypeGenericArgs.Append(type.ReturnType);
+
             if (!funcTypeCache.TryGetValue(paramCount, out res))
             {
                 var funcTypeString = "System.Func`" + (paramCount + 1);
@@ -224,10 +223,10 @@ public sealed class CilTypeManager
                 res = funcTypeCache[paramCount] = assemblyDef.MainModule.ImportReference(baseFuncType);
             }
         }
-        if (genericArgs is not null)
-        {
-            res = res.MakeGenericInstanceType([.. genericArgs.Select(t => GetType(t))]);
-        }
+
+        if (cilFuncTypeGenericArgs is not null)
+            res = res.MakeGenericInstanceType([.. cilFuncTypeGenericArgs.Select(t => GetType(t))]);
+ 
         return res;
     }
 }
