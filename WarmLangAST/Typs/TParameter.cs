@@ -2,7 +2,7 @@ namespace WarmLangAST.Typs;
 
 public sealed class TParameter : Typ
 {
-    public string Name { get; }
+    public new string Name { get; }
 
     internal TParameter(LocatableName name) : base(name.Location)
     {

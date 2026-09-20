@@ -19,9 +19,6 @@ public class Emitter
 {
     private readonly ErrorWarrningBag _diag;
     private readonly bool _debug;
-
-    private static int _localFuncId = 0;
-
     private readonly TypedProgram _typedProgram;
 
     private readonly ImmutableDictionary<Function, MethodReference> _builtInFunctions;
@@ -52,8 +49,6 @@ public class Emitter
     public static void EmitProgram(string outfile, TypedProgram program, ErrorWarrningBag diag, bool debug = false)
     {
         var emitter = new Emitter(diag, program, debug);
-        Console.WriteLine($"-- EMITTING PROGRAM '{outfile}' --");
-        Console.WriteLine($"-- Types in there ({program.TypeContext.GetTypes().Count()}): {string.Join(", ", program.TypeContext.GetDeclaredTypesAndNames().Select(t => t.Item1))}");
         emitter.EmitProgram(outfile, program);
     }
 
@@ -170,12 +165,9 @@ public class Emitter
 
     private static AssemblyDefinition ReadMscorlib()
     {
-        
         //TODO: Add a way for the user of compiler to specify path to dll, AND look through other versions of folder structure
 #if OS_LINUX
         const string LINUX_PATH = "/usr/lib/mono/4.8-api/mscorlib.dll";
-        string path = typeof(object).Assembly.Location; 
-        Console.WriteLine($"Compiler path.\n\thardcode: {LINUX_PATH}\n\tFrom object: {path}");
         if (File.Exists(LINUX_PATH))
             return AssemblyDefinition.ReadAssembly(LINUX_PATH);
 #elif OS_WINDOWS
@@ -239,7 +231,6 @@ public class Emitter
         var main = _funcs[program.Main];
 
         _assemblyDef.EntryPoint = main;
-        Console.WriteLine(main);
         _assemblyDef.Write(outfile);
     }
 
@@ -298,9 +289,14 @@ public class Emitter
 
     private void EmitExprStatement(ILProcessor processor, TypedExprStatement s)
     {
+        if (s.Expression is TypedAssignmentExpression e)
+        {
+            EmitAssignmentExpression(processor, e, leaveValueOnStack: false);
+            return;
+        }
         EmitExpression(processor, s.Expression);
 
-        var type = _cilTypeManager.GetActualTypeOrThrowCompilerBug(s.Expression.Type);
+        var type = s.Expression.Type;
         if (!_typedProgram.TypeContext.Equality(type, TypVoid))
             processor.Emit(OpCodes.Pop);
     }
@@ -760,10 +756,14 @@ public class Emitter
                     EmitBuiltinTypeMember(processor, access.Type, mba.Member);
                     return;
                 }
-                if (!_cilTypeManager.TryGetTypeInfo(access.Type, out var typeInfo))
+                if (!_typeCtx.TryGetType(access.Type, out var typeInfo))
                     throw new Exception($"Compiler bug, assumption broken - {access.Type} has no type information from binder");
-                if (!_typeInfoOf[access.Type].Fields.TryGetValue(mba.Member, out var fieldReference))
+                if (!_typeInfoOf[typeInfo.Type].Fields.TryGetValue(mba.Member, out var fieldReference))
                     throw new Exception($"{nameof(Emitter)} - Something went wrong, could not find field definition for '{access.Type}.{mba.Member}'");
+             
+                //Work-around since CLR needs to know the type of the field, we might have a generic type in these cases
+                //  we must specialise which type is returned from the ldfld instruction
+                fieldReference = _cilTypeManager.GetSpecializedField(typeInfo, access.Type, fieldReference);
                 processor.Emit(OpCodes.Ldfld, fieldReference);
                 return;
             case TypedSubscriptAccess sa:
@@ -844,9 +844,12 @@ public class Emitter
         throw new NotImplementedException($"{nameof(Emitter)}-{nameof(EmitBuiltinTypeMember)} doesn't know '{type}.{member}'");
     }
 
-    private void EmitAssignmentExpression(ILProcessor processor, TypedAssignmentExpression assignment)
+    private void EmitAssignmentExpression(
+        ILProcessor processor, TypedAssignmentExpression assignment,
+        bool leaveValueOnStack = true
+        )
     {
-                VariableDefinition tmpVar;
+        VariableDefinition tmpVar;
         Typ? targetType = null;
         switch (assignment.Access)
         {
@@ -883,15 +886,22 @@ public class Emitter
                 }
                 throw new NotImplementedException($"{nameof(EmitAssignmentExpression)} doesn't allow assignments into type '{assignment.Access.Type}'");
             case TypedMemberAccess {Target: var target, Member: MemberField field }:
-                targetType = _cilTypeManager.GetActualTypeOrThrowCompilerBug(target.Type);
-
-                var fieldReference = _typeInfoOf[targetType].Fields[field];
-                //TODO: can we avoid the temporary variable, or is it possible to reuse them?
-                tmpVar = new VariableDefinition(CilTypeOf(assignment.RightHandSide.Type));
-                processor.Body.Variables.Add(tmpVar);
+                if (!_typeCtx.TryGetType(target.Type, out var targetTypeInfo))
+                    throw new Exception($"{nameof(Emitter)} - compiler bug, couldn't find info of {target.Type} when emitting an assignment expression");
+                
+                var fieldReference = _typeInfoOf[targetTypeInfo.Type].Fields[field];
+                fieldReference = _cilTypeManager.GetSpecializedField(targetTypeInfo, target.Type, fieldReference);
 
                 EmitLoadAccess(processor, target);
                 EmitExpression(processor, assignment.RightHandSide);
+                if (!leaveValueOnStack)
+                {
+                    //In the case where assignment is alone i.e. 'x.y = 5' there is no need to leave a value on the stack.
+                    processor.Emit(OpCodes.Stfld, fieldReference);
+                    return;
+                }
+                tmpVar = new VariableDefinition(CilTypeOf(assignment.RightHandSide.Type));
+                processor.Body.Variables.Add(tmpVar);
                 processor.Emit(OpCodes.Dup);
                 processor.Emit(OpCodes.Stloc, tmpVar);
                 processor.Emit(OpCodes.Stfld, fieldReference);
@@ -904,10 +914,10 @@ public class Emitter
 
     private void EmitObjectExpression(ILProcessor processor, TypedObjectInitExpression init)
     {
-        if (!_cilTypeManager.TryGetTypeInfo(init.Type, out var typeInfo))
+        if (!_typeCtx.TryGetType(init.Type, out var typeInfo))
             throw new Exception($"{nameof(Emitter)} - compiler bug, couldn't find info of {init.Type} when emitting an object initializer expression");
 
-        if (!_typeInfoOf.TryGetValue(init.Type, out var runtimeInfo))
+        if (!_typeInfoOf.TryGetValue(typeInfo.Type, out var runtimeInfo))
             throw new Exception($"{nameof(Emitter)} - compiler bug, there was no type information for '{init.Type}'");
 
         MethodReference ctor = runtimeInfo.Constructor;
@@ -947,8 +957,8 @@ public class Emitter
     private void EmitTypeConvesionExpression(ILProcessor processor, TypedTypeConversionExpression conv)
     {
         EmitExpression(processor, conv.Expression);
-        var convType = _cilTypeManager.GetActualTypeOrThrowCompilerBug(conv.Type);
-        var exprType = _cilTypeManager.GetActualTypeOrThrowCompilerBug(conv.Expression.Type);
+        var convType = conv.Type;
+        var exprType = conv.Expression.Type;
         if (_typeCtx.Equality(convType, Int))
         {
             if (_typeCtx.Equality(exprType, Bool)) return;

@@ -199,7 +199,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportGenericTypeMismatchingTypeArguments(this ErrorWarrningBag bag, string name, int received, int expected, TextLocation location)
+    internal static void ReportGenericTypeMismatchingTypeArguments(this ErrorWarrningBag bag, string name, int received, int expected, ILocatable location)
     {
         var message = $"Using the generic type '{name}' requires {expected} type arguments but got {received}";
         bag.Report(message, true, location);
@@ -267,6 +267,14 @@ internal static class BinderErrorWarnings
         this ErrorWarrningBag bag, TextLocation location, Function func, Typ ownerType)
     {
         var message = $"Unable to infer type arguments for generic method '{func.Name}' for non-generic type '{ownerType}'";
+        bag.Report(message, true, location);
+    }
+
+    internal static void ReportCannotInstantiateNonGenericWithTypeArguments(
+        this ErrorWarrningBag bag, 
+        ILocatable location, Typ type)
+    {
+        var message = $"The non-generic type '{type}' cannot be used with type arguments";
         bag.Report(message, true, location);
     }
 

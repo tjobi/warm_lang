@@ -9,6 +9,7 @@ using WarmLangAST.Parsed.NameAccess;
 using WarmLangAST;
 using WarmLangCompiler.Builtins;
 using WarmLangUtility;
+using WarmLangCompiler.ILGen;
 
 namespace WarmLangCompiler.TypeCheck;
 
@@ -39,7 +40,7 @@ public sealed class TypeChecker
             _functions[fun.Name] = fun;
             Globals[fun.Name] = fun;
         }
-        _context.PrepareBuiltInMembers();
+        _context.PrepareBuiltinTypes();
     }
 
     public TypedProgram TypeCheck(ASTRoot program)
@@ -238,6 +239,30 @@ public sealed class TypeChecker
             return new TypedErrorExpression(se);
         }
 
+        var type = info.Type;
+        Dictionary<string, Typ>? subs = null;
+        if (se.ObjectType is TApp tapp)
+        {
+            if (info.TypeParameters is not {} tParams)
+            {
+                _diag.ReportCannotInstantiateNonGenericWithTypeArguments(se, info.Type);
+                return new TypedErrorExpression(se);
+            }
+            if (tParams.Length != tapp.TypeArguments.Count)
+            {
+                var typeName = _context.GetFullTypeName(info.Type);
+                _diag.ReportGenericTypeMismatchingTypeArguments(
+                    typeName, tParams.Length, 
+                    tapp.TypeArguments.Count, 
+                    se.ObjectType);
+            }
+            foreach (var t in tapp.TypeArguments)
+                _context.CheckType(t);
+            
+            subs = tParams.Zip(tapp.TypeArguments, (tp, targ) => (tp.Name, targ)).ToDictionary();
+            type = _context.SubstituteTypeParameters(tapp, subs);
+        }
+        
         var initialisedFields = ImmutableArray.CreateBuilder<(MemberField, TypedExpression)>();
         foreach (var (name, val) in se.Members)
         {
@@ -246,10 +271,11 @@ public sealed class TypeChecker
                 _diag.ReportTypeHasNoSuchMember(info.Type, name);
                 continue;
             }
-            var trhs = TypeCheckConversion(mf.Type, val);
+            var memberType = subs is not null ? _context.SubstituteTypeParameters(mf.Type, subs) : mf.Type;
+            var trhs = TypeCheckConversion(memberType, val);
             initialisedFields.Add((mf, trhs));
         }
-        return new TypedObjectInitExpression(se, info.Type, initialisedFields.ToImmutable());
+        return new TypedObjectInitExpression(se, type, initialisedFields.ToImmutable());
     }
 
     private TypedExpression TypeCheckAssignment(AssignmentExpression assignment)
@@ -262,9 +288,9 @@ public sealed class TypeChecker
             _diag.ReportCannotSubscriptIntoType(x.Location, subscript.Type);
             return new TypedErrorExpression(assignment);
         }
-        if (x is TypedMemberAccess { Member: MemberField field} && field.IsReadOnly)
+        if (x is TypedMemberAccess { Member.IsReadOnly: true, Member.Name: var memName})
         {
-            _diag.ReportCannotAssignToReadonlyMember(x.Type, field.Name, x.Location);
+            _diag.ReportCannotAssignToReadonlyMember(x.Type, memName, x.Location);
             return new TypedErrorExpression(assignment);
         }
 
@@ -370,17 +396,23 @@ public sealed class TypeChecker
                 {
                     var target = TypeCheckAccess(member.Target);
                     var targetType = target.Type;
-                    if (targetType is TError) 
-                        return new TypedInvalidAccess();
+                    if (targetType is TError) return new TypedInvalidAccess();
+
                     if (!_context.TryGetTypeInfo(targetType, out var typeInfo))
                     {
-                        _diag.ReportTypeNotFound(targetType.ToString(), member.MemberToken.Location);
+                        _diag.ReportTypeNotFound(_context.GetFullTypeName(targetType), member.MemberToken.Location);
                         return new TypedInvalidAccess();
                     }
-                    if (!typeInfo.TryGetMember(member.MemberToken.Name, out var memberInfo))
+                    if (!typeInfo.TryGetMember(member.MemberToken, out var memberInfo))
                     {
                         _diag.ReportTypeHasNoSuchMember(targetType, member.MemberToken);
                         return new TypedInvalidAccess();
+                    }
+                    if (typeInfo.TypeParameters is {} ts && targetType is TApp tapp)
+                    {
+                        var subs = ts.Zip(tapp.TypeArguments, (tp, targ) => (tp.Name, targ)).ToDictionary();
+                        var memberType = _context.SubstituteTypeParameters(memberInfo.Type, subs);
+                        return new TypedMemberAccess(access, target, memberInfo, memberType);
                     }
                     //TODO: might have to do something for functions - and especially method captures
                     return new TypedMemberAccess(access, target, memberInfo);
@@ -800,9 +832,9 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         return true;
     }
 
-    public void PrepareBuiltInMembers()
+    public void PrepareBuiltinTypes()
     {
-        foreach (var (typ, members) in BuiltinMembers.CreateMembersForBuiltins())
+        foreach (var (typ, members) in BuiltinTypesWithMembers.CreateMembersForBuiltins())
         {
             var name = GetInternalTypeName(typ);
             if (_types.ContainsKey(name)) 
@@ -826,7 +858,8 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             TString => "__WL_STRING",
             TInt => "__WL_INT",
             TBool => "__WL_BOOL",
-            TList tl => "__WL_LIST",
+            TList _ => "__WL_LIST",
+            TApp { Type: var t} when TryGetNameOfTyp(t, out name) => name,
             _ => null
         };
         return name is not null;
@@ -962,7 +995,8 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         TError => "error",
         TName tname => tname.Name,
         TList => "List",
-        _ => throw new NotImplementedException($"TypeName not implemented for type {a.GetType().Name}")
+        TApp tapp => GetInternalTypeName(tapp.Type),
+        _ => throw new NotImplementedException($"{nameof(GetInternalTypeName)} not implemented for type {a.GetType().Name}")
     };
 
     public static bool TryGetTypeName(Typ a, [NotNullWhen(true)] out string? name)
@@ -1010,6 +1044,9 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
                 return "void";
             case TError:
                 return "error";
+            case TApp tapp:
+                var typeArgs = string.Join(", ", tapp.TypeArguments.Select(GetFullTypeName));
+                return $"{GetFullTypeName(tapp.Type)}<{typeArgs}>";
             default:
                 throw new NotImplementedException($"GetFullTypeName not implemented for type {a.GetType().Name}");
         }

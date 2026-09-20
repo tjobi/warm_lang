@@ -110,6 +110,16 @@ public sealed class CilTypeManager
         // }
     }
 
+    public FieldReference GetSpecializedField(TypeInfo infoBase, Typ appliedType, FieldReference fieldReference)
+    {
+        if (infoBase.HasTypeParameters)
+        {
+            var declType = GetType(appliedType);
+            fieldReference = new FieldReference(fieldReference.Name, fieldReference.FieldType, declType);
+        }
+        return fieldReference;
+    }
+
     /* Only needs to provide the arity - since I don't know how to access
        the type parameters of the declaring type. 
        Meaning, I don't know how to specify I am looking for List`1<int>.Add(int),
@@ -168,19 +178,12 @@ public sealed class CilTypeManager
     {
         if (ctx.Equality(type, Typ.WithNoLocation.Error)) return false;
         // return infoOf[type] is ListTypeInfo;
-        return ctx.GetType(type) is {Type: TName n} && n == "list";
+        return ctx.TryGetType(type, out var info) && info.Type is TName {Name: "list"};
     }
 
     public bool TryGetTypeInfo(Typ type, [NotNullWhen(true)] out TypeInfo? result)
     {
         return ctx.TryGetType(type, out result);
-    }
-    
-    public Typ GetActualTypeOrThrowCompilerBug(Typ type)
-    {
-        if (!ctx.TryGetType(type, out var info))
-            throw new Exception($"{nameof(CilTypeManager)} - compiler bug, couldn't find info of {type}");
-        return info.Type;
     }
 
     private TypeReference GetCilFuncType(TFun type, Function func)

@@ -92,7 +92,7 @@ public class WLRuntimeFunctionHelper
         processor.Append(lstBreak);
 
         // if(arg1.Count != arg2.Count)
-        var arg1Count = new VariableDefinition(_listType);
+        var arg1Count = new VariableDefinition(typeManager.GetType(Int));
         var arg1asList = new VariableDefinition(_listType);
         var arg2asList = new VariableDefinition(_listType);
         body.Variables.Add(arg1Count);

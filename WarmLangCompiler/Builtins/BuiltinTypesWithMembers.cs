@@ -5,14 +5,20 @@ using static WarmLangAST.Typs.Typ.WithNoLocation;
 
 namespace WarmLangCompiler.Builtins;
 
-public static class BuiltinMembers
+public static class BuiltinTypesWithMembers
 {
     internal static Dictionary<Typ, IList<Member>> CreateMembersForBuiltins()
     {
         var members = new Dictionary<Typ, IList<Member>>
         {
+            [Int] = [],
+            [Bool] = [],
             [TypString] = StringMembers(),
             [List(TypParameter("T"))] = ListMembers(),
+            //These are weird:
+            [TypVoid] = [],
+            [Error] = [],
+
         };
         return members;
     }
