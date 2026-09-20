@@ -1,8 +1,15 @@
 namespace WarmLangAST.Typs;
 
-public sealed class TName(LocatableName name) : Typ(name.Location)
+public sealed class TName : Typ
 {
-    public string Name { get; } = name.Name!;
+    internal TName(string name, TextLocation location) : base(location)
+    {
+        Name = name;
+    }
+
+    public new string Name { get; }
+
+    public static implicit operator string(TName name) => name.Name;
 
     public override string ToString() => Name;
 }

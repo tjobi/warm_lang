@@ -7,10 +7,7 @@ public enum CompilerOptions
     ParserDebug = 1 << 0,
     LexerDebug = 1 << 1,
     BinderDebug = 1 << 2,
-    TraceExceptions = 1 << 3,
-    Interactive = 1 << 4,
-    Evaluate = 1 << 5,
-    EmitterDebug = 1 << 6
+    EmitterDebug = 1 << 3
 }
 
 public readonly record struct ParsedArgs(
@@ -23,9 +20,6 @@ public readonly record struct ParsedArgs(
     public bool LexerDebug => (Options & CompilerOptions.LexerDebug) != 0;
     public bool BinderDebug => (Options & CompilerOptions.BinderDebug) != 0;
     public bool EmitterDebug => (Options & CompilerOptions.EmitterDebug) != 0;
-    public bool TraceExceptions => (Options & CompilerOptions.TraceExceptions) != 0;
-    public bool Interactive => (Options & CompilerOptions.Interactive) != 0;
-    public bool Evaluate => (Options & CompilerOptions.Evaluate) != 0;
 }
 
 public static class ArgsParser
@@ -40,9 +34,6 @@ public static class ArgsParser
         Console.WriteLine("\t--parser-debug     - enables debug information for parser");
         Console.WriteLine("\t--binder-debug     - enables debug information for binder");
         Console.WriteLine("\t--emitter-debug    - enables debug information from emitter");
-        Console.WriteLine("\t--trace            - prints a stacktrace if an exception goes uncaught");
-        Console.WriteLine("\t-is,--interactive  - enables interactive mode");
-        Console.WriteLine("\t--eval             - evaluates the compiled program used the interpreter");
     }
 
     public static ParsedArgs DefaultArgs(string program) => new(program);
@@ -80,10 +71,6 @@ public static class ArgsParser
                         }
                     }
                     break;
-                case "-is":
-                case "--interactive":
-                    options |= CompilerOptions.Interactive;
-                    break;
                 case "--lex-debug":
                     options |= CompilerOptions.LexerDebug;
                     break;
@@ -95,12 +82,6 @@ public static class ArgsParser
                     break;
                 case "--binder-debug":
                     options |= CompilerOptions.BinderDebug;
-                    break;
-                case "--trace":
-                    options |= CompilerOptions.TraceExceptions;
-                    break;
-                case "--eval":
-                    options |= CompilerOptions.Evaluate;
                     break;
                 default:
                     {

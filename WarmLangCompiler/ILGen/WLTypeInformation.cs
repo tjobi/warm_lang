@@ -1,28 +1,29 @@
 using Mono.Cecil;
-using WarmLangCompiler.Symbols;
+using WarmLangAST.Typed;
+using WarmLangAST.Typs;
 
 
 namespace WarmLangCompiler.ILGen;
 public sealed class WLTypeInformation
 {
-    public WLTypeInformation(TypeSymbol wltype, TypeDefinition typeDef, MethodDefinition constructor, Dictionary<string, FieldReference> memberSymbolToField)
+    public WLTypeInformation(Typ wltype, TypeDefinition typeDef, MethodDefinition constructor, Dictionary<string, FieldReference> memberSymbolToField)
     {
         WlType = wltype;
         TypeDef = typeDef;
         Constructor = constructor;
-        SymbolToField = memberSymbolToField;
+        Fields = memberSymbolToField;
     }
 
-    public WLTypeInformation(TypeSymbol wltype, MethodReference constructor, Dictionary<string, FieldReference> memberSymbolToField)
+    public WLTypeInformation(Typ wltype, MethodReference constructor, Dictionary<string, FieldReference> memberSymbolToField)
     {
         WlType = wltype;
         TypeDef = null!;
         Constructor = constructor;
-        SymbolToField = memberSymbolToField;
+        Fields = memberSymbolToField;
     }
 
-    public TypeSymbol WlType { get; }
+    public Typ WlType { get; }
     public TypeDefinition TypeDef { get; }
     public MethodReference Constructor { get; }
-    public Dictionary<string, FieldReference> SymbolToField { get; }
+    public Dictionary<string, FieldReference> Fields { get; }
 }

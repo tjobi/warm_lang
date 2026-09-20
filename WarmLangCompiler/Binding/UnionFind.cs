@@ -1,24 +1,25 @@
 using System.Text;
-using WarmLangCompiler.Symbols;
+using WarmLangAST.Typed;
+using WarmLangAST.Typs;
 
 namespace WarmLangCompiler.Binding;
 
 public class UnionFind
 {
-    private Dictionary<int, int> _parent;
-    private readonly Func<TypeSymbol, int> toInt;
+    private readonly Dictionary<int, int> _parent;
+    private readonly Func<Typ, int> toInt;
 
-    public UnionFind(Func<TypeSymbol, int> toInt)
+    public UnionFind(Func<Typ, int> toInt)
     {
-        _parent = new();
+        _parent = [];
         this.toInt = toInt;
     }
 
     public void Add(int i, int parent) => _parent[i] = parent;
-    public void Add(TypeSymbol a, TypeSymbol p) => _parent[toInt(a)] = toInt(p);
-    public void Add(TypeSymbol t) => Add(t,t);
+    public void Add(Typ a, Typ p) => _parent[toInt(a)] = toInt(p);
+    public void Add(Typ t) => Add(t,t);
 
-    public int Find(TypeSymbol i) => Find(toInt(i));
+    public int Find(Typ i) => Find(toInt(i));
 
     public int Find(int i) 
     {
@@ -30,7 +31,7 @@ public class UnionFind
         return root;
     }
 
-    public bool TryFind(TypeSymbol t, out int result) =>  TryFind(toInt(t), out result);
+    public bool TryFind(Typ t, out int result) =>  TryFind(toInt(t), out result);
 
     public bool TryFind(int i, out int result)
     {
@@ -45,7 +46,7 @@ public class UnionFind
         return true;
     }
 
-    public void Union(TypeSymbol a, TypeSymbol b) => Union(toInt(a), toInt(b));
+    public void Union(Typ a, Typ b) => Union(toInt(a), toInt(b));
     public void Union(int i, int j)
     {
         int ip = Find(i);

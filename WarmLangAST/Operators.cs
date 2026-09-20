@@ -18,6 +18,8 @@ public sealed class Operator(OperatorKind kind, TextLocation Location) : ILocata
     public TextLocation Location { get; init; } = Location;
     public override string ToString() => Kind.AsString();
     public bool IsPrefixUnaryOperator() => Kind.IsPrefixUnaryOperator();
+
+    public static implicit operator OperatorKind(Operator op) => op.Kind;
 }
 
 public static class OperatorKindExtensions

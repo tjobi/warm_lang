@@ -3,7 +3,7 @@ namespace WarmLangCompiler.ILGen;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
-using WarmLangCompiler.Symbols;
+using static WarmLangAST.Typs.Typ.WithNoLocation;
 
 public class WLRuntimeFunctionHelper
 {
@@ -57,7 +57,7 @@ public class WLRuntimeFunctionHelper
     {
         var wlEqualsDef = new MethodDefinition("__wl_equals", 
                                                MethodAttributes.Public | MethodAttributes.Static, 
-                                               typeManager.GetType(TypeSymbol.Bool));
+                                               typeManager.GetType(Bool));
         _program.Methods.Add(wlEqualsDef);
         var dotnetObject = typeManager.GetType(EmitterTypeSymbolHelpers.CILBaseTypeSymbol);
         var arg1 = new ParameterDefinition("arg1", ParameterAttributes.None, dotnetObject);
@@ -128,7 +128,7 @@ public class WLRuntimeFunctionHelper
         processor.Emit(OpCodes.Br, returnInstr);
   
         // for(int i = 0; i < arg1.Count; i++)
-        var i = new VariableDefinition(typeManager.GetType(TypeSymbol.Int));
+        var i = new VariableDefinition(typeManager.GetType(Int));
         body.Variables.Add(i);
         var newIValue = processor.Create(OpCodes.Ldc_I4_0);
         processor.Append(newIValue);
@@ -177,11 +177,11 @@ public class WLRuntimeFunctionHelper
         var strStart = processor.Create(OpCodes.Ldarg, arg1);
         processor.Append(strStart);
         lstBreak.Operand = strStart;
-        processor.Emit(OpCodes.Isinst, typeManager.GetType(TypeSymbol.String));
+        processor.Emit(OpCodes.Isinst, typeManager.GetType(TypString));
         processor.Emit(OpCodes.Ldnull);
         processor.Emit(OpCodes.Cgt_Un);
         processor.Emit(OpCodes.Ldarg, arg2);
-        processor.Emit(OpCodes.Isinst, typeManager.GetType(TypeSymbol.String));
+        processor.Emit(OpCodes.Isinst, typeManager.GetType(TypString));
         processor.Emit(OpCodes.Ldnull);
         processor.Emit(OpCodes.Cgt_Un);
         processor.Emit(OpCodes.And);
@@ -217,7 +217,7 @@ public class WLRuntimeFunctionHelper
     {
         var wlToString = new MethodDefinition("__wl_tostring", 
                                               MethodAttributes.Public | MethodAttributes.Static, 
-                                              typeManager.GetType(TypeSymbol.String));
+                                              typeManager.GetType(TypString));
         var wlT = new GenericParameter("T", wlToString);
         wlToString.GenericParameters.Add(wlT);
         var arg = new ParameterDefinition("arg", ParameterAttributes.None, wlT);
@@ -234,7 +234,7 @@ public class WLRuntimeFunctionHelper
         var convertStart = processor.Create(OpCodes.Ldarg, arg);
 
         //if(arg is List)
-        var outString = new VariableDefinition(typeManager.GetType(TypeSymbol.String));
+        var outString = new VariableDefinition(typeManager.GetType(TypString));
         body.Variables.Add(outString);
 
         processor.Emit(OpCodes.Ldarg, arg);
@@ -244,7 +244,7 @@ public class WLRuntimeFunctionHelper
         processor.Emit(OpCodes.Cgt_Un);
         processor.Emit(OpCodes.Brfalse, convertStart);
 
-        var count = new VariableDefinition(typeManager.GetType(TypeSymbol.Int));
+        var count = new VariableDefinition(typeManager.GetType(Int));
         var asList = new VariableDefinition(_listType);
         body.Variables.Add(count);
         body.Variables.Add(asList);
@@ -260,7 +260,7 @@ public class WLRuntimeFunctionHelper
         processor.Emit(OpCodes.Stloc, outString);
 
         //for(int i = 0; i < arg1.Count; i++)
-        var i = new VariableDefinition(typeManager.GetType(TypeSymbol.Int));
+        var i = new VariableDefinition(typeManager.GetType(Int));
         body.Variables.Add(i);
         var loopConditionStart = processor.Create(OpCodes.Ldloc, i);
         processor.Emit(OpCodes.Ldc_I4_0);

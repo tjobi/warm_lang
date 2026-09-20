@@ -28,5 +28,10 @@ public sealed class ErrorWarrningBag : IEnumerable<ReportedErrorWarning>
         Report(message, isError, location.StartLine, location.StartColumn);
     }
 
+    public void Report(string message, bool isError, ILocatable locatable)
+    {
+        Report(message, isError, locatable.Location);
+    }
+
     public bool AnyError() => _reported.Any(r => r.IsError);
 }

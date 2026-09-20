@@ -1,72 +1,113 @@
-using WarmLangCompiler.Symbols;
-using WarmLangCompiler.Binding;
+using WarmLangAST.Typed;
 using Mono.Cecil;
 using Mono.Cecil.Rocks;
 using WarmLangUtility.ErrorReporting;
 using System.Diagnostics.CodeAnalysis;
+using WarmLangAST.Typs;
 namespace WarmLangCompiler.ILGen;
 
 public sealed class CilTypeManager
 {
-    private readonly Dictionary<TypeSymbol, TypeReference> toCILType;
+    private readonly Dictionary<Typ, TypeReference> toCILType;
 
-    private record CachedSignature(TypeSymbol Type, string Name, int Arity);
+    private record CachedSignature(Typ Type, string Name, int Arity);
     private readonly Dictionary<CachedSignature, MethodReference> methodCache;
     private readonly Dictionary<int, TypeReference> funcTypeCache;
     private readonly Dictionary<int, TypeReference> actionTypecache;
     private readonly AssemblyDefinition assemblyDef;
-    private readonly IReadOnlyDictionary<TypeSymbol, TypeInformation> infoOf;
     private readonly ErrorWarrningBag _diag;
     private readonly AssemblyDefinition mscorlib;
+    private readonly ITypeContext ctx;
 
     public ListMethodHelper ListHelper { get; }
 
     public CilTypeManager(AssemblyDefinition programAssembly,
-                          IReadOnlyDictionary<TypeSymbol, TypeInformation> infoOf, ErrorWarrningBag diag,
+                          ITypeContext ctx,
+                          ErrorWarrningBag diag,
                           AssemblyDefinition mscorlib)
     {
-        toCILType = new();
-        methodCache = new();
+        toCILType = [];
+        methodCache = [];
         ListHelper = new(this);
         funcTypeCache = [];
         actionTypecache = [];
         assemblyDef = programAssembly;
-        this.infoOf = infoOf;
+        this.ctx = ctx;
         _diag = diag;
         this.mscorlib = mscorlib;
     }
 
-    public void Add(TypeSymbol key, TypeReference cilType) => toCILType.Add(key, cilType);
+    public void Add(Typ key, TypeReference cilType) => toCILType.Add(key, cilType);
 
-    public TypeDefinition GetTypeDefinition(TypeSymbol type) => GetType(type).Resolve();
+    public TypeDefinition GetTypeDefinition(Typ type) => GetType(type).Resolve();
 
-    public TypeReference GetType(TypeSymbol type)
+    //TODO: second parameter should be some interface - that is either a straight up Typ or a Function
+    public static class TypeParameterProvider
+    {
+        public static IGenericParameterProvider OfType(CilTypeManager manager, Typ type)
+        {
+            var typeDef = manager.GetType(type);
+            if (typeDef is not IGenericParameterProvider)
+                throw new Exception($"Compiler bug - {nameof(CilTypeManager)}.{nameof(TypeParameterProvider)}.{nameof(OfType)} - {type} is not a generic parameter provider");
+            return typeDef;
+        }
+    }
+
+    public TypeReference GetType(Typ type, Typ? owner)
+    {
+        return GetType(type, owner is null ? null : TypeParameterProvider.OfType(this, owner));
+    }
+    public TypeReference GetType(Typ type, IGenericParameterProvider? owner = null)
     {
         if (toCILType.TryGetValue(type, out var typeRef)) return typeRef;
 
-        var typeInfo = infoOf[type];
-        switch (typeInfo)
+        switch (type)
         {
+            case TName n:
+                throw new Exception($"Compiler bug - '{n}' should have been added to toCILType before this point");
+            case TApp tapp:
+                {
+                    var genericBase = GetType(tapp.Type);
+                    var typeArgs = tapp.TypeArguments.Select(arg => GetType(arg, owner: tapp.Type)).ToArray();
+                    var genericInstance = genericBase.MakeGenericInstanceType(typeArgs);
+                    return toCILType[type] = genericInstance;
+                }
+            case TParameter p:
+                {
+                    if (owner is null)
+                        throw new Exception($"Compiler bug - cannot get type parameter {p} without owner type");
+                    if (owner.GenericParameters.FirstOrDefault(gp => gp.Name == p.Name) is not GenericParameter gp)
+                        throw new Exception($"Compiler bug - cannot find type parameter {p} in owner {owner}");
+                    return gp;
+                }
             default:
-                //May happen that an inferred type wasn't in toCILTYPE - let's see if it is there now
-                // or then just add it
-                if (!toCILType.TryGetValue(typeInfo.Type, out typeRef))
-                    throw new NotImplementedException($"{nameof(GetType)} - compiler bug know what to do with {type}");
-                return toCILType[type] = typeRef;
-            case GenericTypeInformation gt:
-                var genericBase = GetType(gt.SpecializedFrom);
-                var typeParameters = gt.TypeArguments.Select(GetType).ToArray();
-                var genericInstance = genericBase.MakeGenericInstanceType(typeParameters);
-                return toCILType[type] = genericInstance;
-
-            case PlaceHolderInformation:
-                //the binder never hit this placeholder with a union... so failback to mscorlib.Object
-                return toCILType[EmitterTypeSymbolHelpers.CILBaseTypeSymbol];
-
-            case FunctionTypeInformation f:
-                var baseFuncType = GetCilFuncType(type, f); ;
-                return toCILType[type] = baseFuncType;
+                throw new NotImplementedException($"{nameof(CilTypeManager)}.{nameof(GetType)} - compiler bug know what to do with {type}");
         }
+
+
+        // var typeInfo = ctx.GetType(type);
+        // switch (typeInfo)
+        // {
+        //     default:
+        //         //May happen that an inferred type wasn't in toCILTYPE - let's see if it is there now
+        //         // or then just add it
+        //         if (!toCILType.TryGetValue(typeInfo.Type, out typeRef))
+        //             throw new NotImplementedException($"{nameof(GetType)} - compiler bug know what to do with {type}");
+        //         return toCILType[type] = typeRef;
+        //     // case GenericTypeInfo gt:
+        //     //     var genericBase = GetType(gt.SpecializedFrom);
+        //     //     var typeParameters = gt.TypeArguments.Select(GetType).ToArray();
+        //     //     var genericInstance = genericBase.MakeGenericInstanceType(typeParameters);
+        //     //     return toCILType[type] = genericInstance;
+
+        //     // case PlaceHolderInformation:
+        //     //     //the binder never hit this placeholder with a union... so failback to mscorlib.Object
+        //     //     return toCILType[EmitterTypeSymbolHelpers.CILBaseTypeSymbol];
+
+        //     // case FunctionTypeInfo f:
+        //     //     var baseFuncType = GetCilFuncType(type, f); ;
+        //     //     return toCILType[type] = baseFuncType;
+        // }
     }
 
     /* Only needs to provide the arity - since I don't know how to access
@@ -74,19 +115,19 @@ public sealed class CilTypeManager
        Meaning, I don't know how to specify I am looking for List`1<int>.Add(int),
         the one that accepts an int... So, fall back on the length of parameter list.
     */
-    public MethodReference GetSpecializedMethod(TypeSymbol type, string name, int arity)
+    public MethodReference GetSpecializedMethod(Typ type, string name, int arity)
     {
         var signature = new CachedSignature(type, name, arity);
         if (methodCache.TryGetValue(signature, out MethodReference? value)) return value;
 
-        //FIXME: Should we add some sort of check to make sure only valid "GenericTypeInformation" or "ListTypeInformation" goes here?
+        //FIXME: Should we add some sort of check to make sure only valid "GenericTypeInfo" or "ListTypeInfo" goes here?
         
         //Needs be here because GetType has side effects - it creates TypeReferences ... nasty ;(
         var specializedType = GetType(type);
-        TypeReference baseType = infoOf[type] switch
+        TypeReference baseType = ctx.GetType(type) switch
         {
-            GenericTypeInformation gt => toCILType[gt.SpecializedFrom],
-            FunctionTypeInformation f => GetCilFuncType(type, f),
+            // GenericTypeInfo gt => toCILType[gt.SpecializedFrom],
+            // FunctionTypeInfo f => GetCilFuncType(type, f),
             _ => toCILType[type]
         };
 
@@ -113,7 +154,7 @@ public sealed class CilTypeManager
         return methodCache[signature] = specializedMethod;
     }
 
-    public MethodReference GetSpecializedConstructor(TypeSymbol type, MethodReference ctor)
+    public MethodReference GetSpecializedConstructor(Typ type, MethodReference ctor)
     {
         var specializedType = GetType(type);
         var specializedMethod = new MethodReference(ctor.Name, ctor.ReturnType, specializedType)
@@ -123,37 +164,39 @@ public sealed class CilTypeManager
         return specializedMethod;
     }
 
-    public bool IsListType(TypeSymbol type)
+    public bool IsListType(Typ type)
     {
-        if (type == TypeSymbol.Null || type == TypeSymbol.Error) return false;
-        return infoOf[type] is ListTypeInformation;
+        if (ctx.Equality(type, Typ.WithNoLocation.Error)) return false;
+        // return infoOf[type] is ListTypeInfo;
+        return ctx.GetType(type) is {Type: TName n} && n == "list";
     }
 
-    public bool TryGetTypeInformation(TypeSymbol type, [NotNullWhen(true)] out TypeInformation? result)
+    public bool TryGetTypeInfo(Typ type, [NotNullWhen(true)] out TypeInfo? result)
     {
-        return infoOf.TryGetValue(type, out result);
+        return ctx.TryGetType(type, out result);
     }
     
-    public TypeSymbol GetActualTypeOrThrowCompilerBug(TypeSymbol type)
+    public Typ GetActualTypeOrThrowCompilerBug(Typ type)
     {
-        if (!infoOf.TryGetValue(type, out var info))
+        if (!ctx.TryGetType(type, out var info))
             throw new Exception($"{nameof(CilTypeManager)} - compiler bug, couldn't find info of {type}");
         return info.Type;
     }
 
-    private TypeReference GetCilFuncType(TypeSymbol type, FunctionTypeInformation func)
+    private TypeReference GetCilFuncType(TFun type, Function func)
     {
-        IEnumerable<TypeSymbol>? genericArgs = null;
+        IEnumerable<Typ>? genericArgs = null;
         TypeReference? res;
-        var returnInfo = infoOf[func.ReturnType];
-        if (returnInfo.Type == TypeSymbol.Void)
+        var returnInfo = ctx.GetType(type.ReturnType);
+        var paramCount = type.ParameterTypes.Count;
+        if (ctx.Equality(returnInfo.Type, Typ.WithNoLocation.Void))
         {
-            var isGeneric = func.Parameters.Count > 0;
-            if (isGeneric) genericArgs = func.Parameters;
-            if (!actionTypecache.TryGetValue(func.Parameters.Count, out res))
+            var isGeneric = paramCount > 0;
+            if (isGeneric) genericArgs = func.TypeParameters;
+            if (!actionTypecache.TryGetValue(paramCount, out res))
             {
                 var actionTypeString = isGeneric
-                                       ? ("System.Action`" + func.Parameters.Count)
+                                       ? ("System.Action`" + paramCount)
                                        : "System.Action";
                 var baseActionType = mscorlib.Modules
                                             .FirstOrDefault(m => m.GetType(actionTypeString) is not null)?
@@ -161,26 +204,26 @@ public sealed class CilTypeManager
 
                 if (baseActionType is null)
                     throw new NotImplementedException($"Compiler bug - couldn't retrieve {actionTypeString} type from mscorlib");
-                res = actionTypecache[func.Parameters.Count] = assemblyDef.MainModule.ImportReference(baseActionType);
+                res = actionTypecache[paramCount] = assemblyDef.MainModule.ImportReference(baseActionType);
             }
         }
         else
         {
-            genericArgs = func.Parameters.Append(func.ReturnType);
-            if (!funcTypeCache.TryGetValue(func.Parameters.Count, out res))
+            genericArgs = type.ParameterTypes.Append(func.ReturnType);
+            if (!funcTypeCache.TryGetValue(paramCount, out res))
             {
-                var funcTypeString = "System.Func`" + (func.Parameters.Count + 1);
+                var funcTypeString = "System.Func`" + (paramCount + 1);
                 var baseFuncType = mscorlib.Modules
                                             .FirstOrDefault(m => m.GetType(funcTypeString) is not null)?
                                             .GetType(funcTypeString);
                 if (baseFuncType is null)
                     throw new NotImplementedException($"Compiler bug - couldn't retrieve {funcTypeString} type from mscorlib");
-                res = funcTypeCache[func.Parameters.Count] = assemblyDef.MainModule.ImportReference(baseFuncType);
+                res = funcTypeCache[paramCount] = assemblyDef.MainModule.ImportReference(baseFuncType);
             }
         }
         if (genericArgs is not null)
         {
-            res = res.MakeGenericInstanceType(genericArgs.Select(GetType).ToArray());
+            res = res.MakeGenericInstanceType([.. genericArgs.Select(t => GetType(t))]);
         }
         return res;
     }
@@ -194,23 +237,23 @@ public class ListMethodHelper
         this.manager = manager;
     }
 
-    public MethodReference Empty(TypeSymbol t)
+    public MethodReference Empty(Typ t)
     {
         //I mean, it looks unsafe - but we have type checked the program ...
         return manager.GetSpecializedMethod(t, ".ctor", 0);
     }
 
-    private MethodReference GetMethod(TypeSymbol t, string name, int arity)
+    private MethodReference GetMethod(Typ t, string name, int arity)
     {
         return manager.GetSpecializedMethod(t, name, arity);
     }
 
-    public MethodReference Add(TypeSymbol t) => GetMethod(t, "Add", 1);
-    public MethodReference AddMany(TypeSymbol t) => GetMethod(t, "AddRange", 1);
-    public MethodReference Remove(TypeSymbol t) => GetMethod(t, "RemoveAt", 1);
-    public MethodReference Length(TypeSymbol t) => GetMethod(t, "get_Count", 0);
-    public MethodReference Subscript(TypeSymbol t) => GetMethod(t, "get_Item", 1);
+    public MethodReference Add(Typ t) => GetMethod(t, "Add", 1);
+    public MethodReference AddMany(Typ t) => GetMethod(t, "AddRange", 1);
+    public MethodReference Remove(Typ t) => GetMethod(t, "RemoveAt", 1);
+    public MethodReference Length(Typ t) => GetMethod(t, "get_Count", 0);
+    public MethodReference Subscript(Typ t) => GetMethod(t, "get_Item", 1);
 
-    public MethodReference Update(TypeSymbol t) => GetMethod(t, "set_Item", 2);
+    public MethodReference Update(Typ t) => GetMethod(t, "set_Item", 2);
 
 }

@@ -61,9 +61,9 @@ public class Parser
     private int GetCheckpoint() => currentToken;
     private void RestoreCheckpoint(int checkpoint) => currentToken = checkpoint;
 
-    public ASTNode Parse()
+    public ASTRoot Parse()
     {
-        ASTNode root = ParseEntry();
+        ASTRoot root = ParseEntry();
         //Our language should finish parsing with an End Of File, no?
         var _ = MatchKind(TEOF);
         return root;
@@ -143,7 +143,7 @@ public class Parser
             TWhile => ParseWhileStatement(),
             TReturn => ParseReturnStatement(),
             TFunc => ParseFunctionDeclaration(),
-            TVar => ParseVariableDeclaration(null),
+            TokenKind.TVar => ParseVariableDeclaration(null),
             _ when IsStartOfVariableDeclaration(out var type) => ParseVariableDeclaration(type),
             TType => ParseStatementError(),
             _ => ParseExpressionStatement()
@@ -292,7 +292,7 @@ public class Parser
             while (parseTypeParameters && NotEndOfFile)
             {
                 var typeParamName = ParseName();
-                typeParams.Add(new(typeParamName));
+                typeParams.Add(Typ.Parameter(typeParamName));
                 if (Current.Kind == TComma) { NextToken(); }
                 else parseTypeParameters = false;
             }
@@ -653,13 +653,13 @@ public class Parser
         static Typ FromSyntaxToken(SyntaxToken token)
         {
             if(!token.Kind.IsPossibleType())
-                return new BadTyp(token.Location);
+                return Typ.Bad(token.Location);
             return token.Kind switch
             {
-                TokenKind.TInt => new TInt(token.Location),
-                TokenKind.TBool => new TBool(token.Location),
-                TokenKind.TString => new TString(token.Location),
-                TIdentifier => new TName(token.ToName()), //user-defined types
+                TokenKind.TInt => Typ.Int(token.Location),
+                TokenKind.TBool => Typ.Bool(token.Location),
+                TokenKind.TString => Typ.String(token.Location),
+                TIdentifier => Typ.Name(token.ToName()), //user-defined types
                 //fine to throw an exception here, means we need to implement another case 
                 _ => throw new NotImplementedException($"{nameof(Typ)} doesn't recognize {token.Kind} yet")
             };
@@ -672,7 +672,8 @@ public class Parser
             if (TryParseTypeArguments(out var typeArgs))
             {
                 var (angleOpen, typeArguments, angleClose) = typeArgs.Value;
-                type = new TApp(type, angleOpen, typeArguments, angleClose);
+                var loc = TextLocation.FromTo(typeToken, angleClose);
+                type = Typ.App(type,typeArguments, loc);
             }
         }
 
@@ -694,7 +695,7 @@ public class Parser
                 bracketClose = NextToken();
             }
             var location = TextLocation.FromTo(typeToken.Location, bracketClose.Location);
-            type = new TList(location, type);
+            type = Typ.List(location, type);
         }
         consumedTokens = currentToken - checkpoint;
         return true;
@@ -793,7 +794,7 @@ public class Parser
         _ = MatchKind(TParRight);
         _ = MatchKind(TArrow);
 
-        BlockStatement? lambdaBody = null;
+        BlockStatement? lambdaBody;
         if (Current.Kind != TCurLeft)
         {
             var lambdaExpr = ParseExpression();

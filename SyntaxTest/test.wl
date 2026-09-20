@@ -25,10 +25,23 @@
 //     return inner;
 // }
 
-function apply<A,B>(Func<A,B> f, A a) B { return f(a); }
+// function apply<A,B>(Func<A,B> f, A a) B { return f(a); }
 
-function main () {
-    string number = "234";
-    int x = int("x");  
-    stdWriteLine(string(x)); 
+// function main () {
+//     string number = "234";
+//     int x = int("x");  
+//     stdWriteLine(string(x)); 
+// }
+
+type MyType<T> = { T value;}
+
+type Type2 = {int value;}
+
+// function id<T>(T x) T { return x; }
+
+function get2() int { return 2; }
+
+function main() {
+    // var x = new Type2{value = 42};
+    return;
 }

@@ -11,6 +11,8 @@ public abstract class Typ(TextLocation location) : ILocatable
     public override bool Equals(object? obj) => obj is Typ other && TypEquals(this, other);
     public override int GetHashCode() => ToString().GetHashCode();
 
+    private static readonly EqualityComparer<Typ> TypComparer = EqualityComparer<Typ>.Create(TypEquals);
+
     public static bool TypEquals(Typ? a, Typ? b)
     {
         if (a is null && b is null)
@@ -19,10 +21,12 @@ public abstract class Typ(TextLocation location) : ILocatable
             return false;
         switch (a, b)
         {
+            case (TError, TError): return false;
             case (BadTyp, BadTyp):
             case (TInt, TInt):
             case (TBool, TBool):
             case (TString, TString):
+            case (TVoid, TVoid):
                 return true;
             case (TList aList, TList bList):
                 return TypEquals(aList.InnerType, bList.InnerType);
@@ -31,29 +35,54 @@ public abstract class Typ(TextLocation location) : ILocatable
             case (TParameter parameter, TParameter otherParameter):
                 return parameter.Name == otherParameter.Name;
             case (TApp aApp, TApp bApp):
-                if (!TypEquals(aApp.GenericType, bApp.GenericType))
-                    return false;
-                if (aApp.TypeArguments.Count != bApp.TypeArguments.Count)
-                    return false;
-                for (int i = 0; i < aApp.TypeArguments.Count; i++)
-                {
-                    if (!TypEquals(aApp.TypeArguments[i], bApp.TypeArguments[i]))
-                        return false;
-                }
-                return true;
+                return TypEquals(aApp.Type, bApp.Type)
+                    && aApp.TypeArguments.SequenceEqual(bApp.TypeArguments, TypComparer);
             case (TFun aFunc, TFun bFunc):
-                if (!TypEquals(aFunc.ReturnType, bFunc.ReturnType))
-                    return false;
-                if (aFunc.ParameterTypes.Count != bFunc.ParameterTypes.Count)
-                    return false;
-                for (int i = 0; i < aFunc.ParameterTypes.Count; i++)
-                {
-                    if (!TypEquals(aFunc.ParameterTypes[i], bFunc.ParameterTypes[i]))
-                        return false;
-                }
-                return true;
+                return TypEquals(aFunc.ReturnType, bFunc.ReturnType)
+                    && aFunc.ParameterTypes.SequenceEqual(bFunc.ParameterTypes, TypComparer);
             default:
                 return false;
         }
+    }
+
+    // Difference between BadTyp and TError:
+    //   BadType: is a bad parse
+    //   TError : is a typing error ....
+    public static BadTyp Bad(TextLocation location) => new(location);
+    public static TError Error(TextLocation location) => new(location);
+    public static TVoid Void(TextLocation location) => new(location);
+    public static TInt Int(TextLocation location) => new(location);
+    public static TBool Bool(TextLocation location) => new(location);
+    public static TString String(TextLocation location) => new(location);
+    public static TList List(TextLocation location, Typ innerType) => new(location, innerType);
+    public static TName Name(LocatableName name) => new(name.Name, name.Location);
+    public static TParameter Parameter(LocatableName name) => new(name);
+    public static TParameter Parameter(string name, TextLocation location) => new(new LocatableName(name, location));
+    public static TVar Var(int id, TextLocation location) => new(id, location);
+    public static TFun Fun(Typ returnType, IEnumerable<Typ> parameterTypes, TextLocation location) 
+    {
+        return new TFun(returnType, [..parameterTypes], location);
+    }
+    public static TFun Fun(Typ returnType, IReadOnlyList<Typ> parameterTypes, TextLocation location) 
+    {
+        return new TFun(returnType, parameterTypes, location);
+    }
+    public static TApp App(Typ t1, IEnumerable<Typ> typeArguments, TextLocation location) 
+    {
+        return new TApp(t1, [..typeArguments], location.AsLocatable());
+    }
+
+    public static class WithNoLocation
+    {
+        public static readonly TError Error = new(TextLocation.EmptyFile);
+        public static readonly TVoid Void = new(TextLocation.EmptyFile);
+        public static readonly TVoid TypVoid = Void;
+        public static readonly TInt Int = new(TextLocation.EmptyFile);
+        public static readonly TBool Bool = new(TextLocation.EmptyFile);
+        public static readonly TString String = new(TextLocation.EmptyFile);
+        public static readonly TString TypString = String;
+        public static TList List(Typ innerType) => new(TextLocation.EmptyFile, innerType);
+        public static TName Name(string name) => new(name, TextLocation.EmptyFile);
+        public static TParameter TypParameter(string name) => new(new LocatableName(name, TextLocation.EmptyFile));
     }
 }

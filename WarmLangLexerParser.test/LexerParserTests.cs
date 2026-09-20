@@ -225,7 +225,7 @@ x;
         string input = "int x = 5; x = 10;";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TInt(new TextLocation(1, 1, length: 3)),
+                Typ.Int(new TextLocation(1, 1, length: 3)),
                 Factory.Name("x", new TextLocation(1, 5)),
                 Factory.Integer(5, new TextLocation(1, 9))),
             new ExprStatement(
@@ -388,7 +388,7 @@ x;
                 new BlockStatement(MakeToken(TCurLeft, 1, 13),
                 [
                     new VarDeclaration(
-                        new TInt(new TextLocation(1,15,length:3)),
+                        Typ.Int(new TextLocation(1,15,length:3)),
                         MakeName("x",1,19),
                         Factory.Integer(10, new TextLocation(1,23, length:2))
                     ),
@@ -414,15 +414,15 @@ x;
                 MakeName("f", 1, 10),
                 new List<(Typ, LocatableName)>()
                 {
-                    (new TInt(new TextLocation(1,12,length:3)), MakeName("y",1,16)),
-                    (new TInt(new TextLocation(1,19,length:3)), MakeName("z",1,23)),
-                    (new TInt(new TextLocation(1,26,length:3)), MakeName("l",1,30))
+                    (Typ.Int(new TextLocation(1,12,length:3)), MakeName("y",1,16)),
+                    (Typ.Int(new TextLocation(1,19,length:3)), MakeName("z",1,23)),
+                    (Typ.Int(new TextLocation(1,26,length:3)), MakeName("l",1,30))
                 },
                 new BlockStatement(
                     MakeToken(TCurLeft, 1, 32),
                     [
                         new VarDeclaration(
-                            new TInt(new TextLocation(1,34, length:3)),
+                            Typ.Int(new TextLocation(1,34, length:3)),
                             MakeName("x",1,38),
                             new ConstExpression(10, new TextLocation(1,42,1,44))
                         ),
@@ -497,7 +497,7 @@ x;
         var input = "int x = -1;";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TInt(new TextLocation(1, 1, length: 3)),
+                Typ.Int(new TextLocation(1, 1, length: 3)),
                 MakeName("x", 1, 5),
                 new UnaryExpression(
                     Factory.Operator(OperatorKind.Sub, new TextLocation(1, 9)),
@@ -518,7 +518,7 @@ x;
         var input = "int x = - -1;";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TInt(new TextLocation(1, 1, length: 3)),
+                Typ.Int(new TextLocation(1, 1, length: 3)),
                 MakeName("x", 1, 5),
                 new UnaryExpression(Factory.Operator(OperatorKind.Sub, new TextLocation(1, 9)),
                     new UnaryExpression(Factory.Operator(OperatorKind.Sub, new TextLocation(1, 11)), 
@@ -540,7 +540,7 @@ x;
         var input = "int x = + + 1;";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TInt(new TextLocation(1, 1, length: 3)),
+                Typ.Int(new TextLocation(1, 1, length: 3)),
                 MakeName("x", 1, 5),
                 new UnaryExpression(Factory.Operator(OperatorKind.Add, new TextLocation(1, 9)),
                     new UnaryExpression(Factory.Operator(OperatorKind.Add, new TextLocation(1, 11)), 
@@ -562,8 +562,8 @@ x;
         var input = "int[] xs = [1,2,3+5];";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TypeSyntaxList(new TextLocation(1, 1, length: 5),
-                    new TypeSyntaxInt(new TextLocation(1, 1, length: 3))),
+                Typ.List(new TextLocation(1, 1, length: 5),
+                    Typ.Int(new TextLocation(1, 1, length: 3))),
                 MakeName("xs", new TextLocation(1, 7, length: 2)),
                 new ListInitExpression(
                     MakeToken(TBracketLeft, 1, 12),
@@ -666,8 +666,8 @@ x;
         var input = "int[] xs = [];";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TypeSyntaxList(
-                    new TextLocation(1, 1, length: 3 + 2), new TypeSyntaxInt(new TextLocation(1, 1, length: 3))),
+                Typ.List(
+                    new TextLocation(1, 1, length: 3 + 2), Typ.Int(new TextLocation(1, 1, length: 3))),
                 MakeName("xs", new TextLocation(1, 7, length: 2)),
                 new ListInitExpression(
                     MakeToken(TBracketLeft, 1, 12),
@@ -1141,7 +1141,7 @@ x;
                 MakeName("f", 1, 10),
                 [],
                 [],
-                new TInt(new TextLocation(1, 14, 1, 17)),
+                Typ.Int(new TextLocation(1, 14, 1, 17)),
                 new BlockStatement(
                     MakeToken(TCurLeft, 1, 18),
                     new List<StatementNode>()
@@ -1228,7 +1228,7 @@ x;
         var input = """string s = "hi there";""";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TypeSyntaxString(new TextLocation(1, 1, length: 6)),
+                Typ.String(new TextLocation(1, 1, length: 6)),
                 MakeName("s", 1, 8),
                 new ConstExpression(
                     new StringConstant("hi there", new TextLocation(1, 12, length: 10))
@@ -1249,7 +1249,7 @@ x;
         var input = """string s = "hi there" + "y";""";
         var expected = MakeRoot(
             new VarDeclaration(
-                new TypeSyntaxString(new TextLocation(1, 1, length: 6)),
+                Typ.String(new TextLocation(1, 1, length: 6)),
                 MakeName("s", 1, 8),
                 new BinaryExpression(
                     new ConstExpression(
@@ -1499,7 +1499,7 @@ h"";";
         var lambdaLoc = new TextLocation(1, 9, lambda.Length);
         var parameters = new List<(Typ?, LocatableName)>()
         {
-            (new TInt(new TextLocation(1,10, length: 3)), MakeName("a", new TextLocation(1,14)))
+            (Typ.Int(new TextLocation(1,10, length: 3)), MakeName("a", new TextLocation(1,14)))
         };
         var expected = MakeRoot(
             new VarDeclaration(declLoc, null, MakeName("x", new TextLocation(1, 5)),

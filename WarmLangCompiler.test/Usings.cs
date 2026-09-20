@@ -2,6 +2,6 @@ global using Xunit;
 global using FluentAssertions;
 global using WarmLangCompiler.Binding;
 global using WarmLangUtility.ErrorReporting;
-global using WarmLangCompiler.Symbols;
+global using WarmLangAST.Typed;
 global using static WarmLangLexerParser.SyntaxToken;
 global using static WarmLangLexerParser.TokenKind;

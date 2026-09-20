@@ -5,7 +5,7 @@ public sealed class TFun : Typ
     public Typ ReturnType { get; }
     public IReadOnlyList<Typ> ParameterTypes { get; }
 
-    public TFun(Typ returnType, IReadOnlyList<Typ> parameterTypes, TextLocation location)
+    internal TFun(Typ returnType, IReadOnlyList<Typ> parameterTypes, TextLocation location)
     :base(location)
     {
         ReturnType = returnType;

@@ -20,7 +20,7 @@ public record TextLocation(int StartLine, int StartColumn, int EndLine, int EndC
     public static TextLocation FromTo(TextLocation start, TextLocation end)
     {
         return new TextLocation(start.StartLine, start.StartColumn, end.EndLine, end.EndColumn);
-    }
+    }    
 
     public int Length => EndColumn - StartColumn;
     

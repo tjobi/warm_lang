@@ -1,8 +1,13 @@
 namespace WarmLangAST.Typs;
 
-public sealed class TParameter(LocatableName name) : Typ(name.Location)
+public sealed class TParameter : Typ
 {
-    public string Name { get; } = name.Name;
+    public string Name { get; }
+
+    internal TParameter(LocatableName name) : base(name.Location)
+    {
+        Name = name.Name;
+    }
 
     public override string ToString() => Name;
 }

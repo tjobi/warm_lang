@@ -1,5 +1,6 @@
 using WarmLangAST;
-using WarmLangCompiler.Symbols;
+using WarmLangAST.Typed;
+using WarmLangAST.Typs;
 using WarmLangLexerParser;
 using WarmLangUtility;
 using WarmLangUtility.ErrorReporting;
@@ -8,15 +9,15 @@ namespace WarmLangCompiler.Binding;
 
 internal static class BinderErrorWarnings
 {
-    internal static void ReportBinaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, Operator op, TypeSymbol left, TypeSymbol right)
+    internal static void ReportBinaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, Operator op, Typ left, Typ right)
     {
-        var message = $"Operator '{op.Kind.AsString()}' cannot be applied to type '{left.Name}' and '{right.Name}' ";
+        var message = $"Operator '{op.Kind.AsString()}' cannot be applied to type '{left}' and '{right}' ";
         bag.Report(message, true, loc);
     }
 
-    internal static void ReportUnaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, Operator op, TypeSymbol left)
+    internal static void ReportUnaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, Operator op, Typ left)
     {
-        var message = $"Operator '{op.Kind.AsString()}' cannot be applied to type '{left.Name}'";
+        var message = $"Operator '{op.Kind.AsString()}' cannot be applied to type '{left}'";
         bag.Report(message, true, loc);
     }
 
@@ -26,6 +27,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, name.Location);
     }
 
+    internal static void ReportTypeAlreadyDeclared(this ErrorWarrningBag bag, TName name) => ReportTypeAlreadyDeclared(bag, name.Location, name.Name);
     internal static void ReportTypeAlreadyDeclared(this ErrorWarrningBag bag, TextLocation location, string name)
     {
         var message = $"A type named '{name}' is already defined";
@@ -46,21 +48,21 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, name.Location);
     }
 
-    internal static void ReportCannotImplicitlyConvertToType(this ErrorWarrningBag bag, TextLocation location, TypeSymbol expected, TypeSymbol badBoi)
+    internal static void ReportCannotImplicitlyConvertToType(this ErrorWarrningBag bag, ILocatable location, Typ expected, Typ badBoi)
     {
-        var message = $"Cannot implicitly convert type '{badBoi.Name}' to '{expected.Name}'";
+        var message = $"Cannot implicitly convert type '{badBoi}' to '{expected}'";
         bag.Report(message, true, location);
     }
 
-    internal static void ReportCannotConvertToType(this ErrorWarrningBag bag, TextLocation location, TypeSymbol expected, TypeSymbol badBoi)
+    internal static void ReportCannotConvertToType(this ErrorWarrningBag bag, ILocatable loc, Typ expected, Typ badBoi)
     {
-        var message = $"Cannot convert type '{badBoi.Name}' to '{expected.Name}'";
-        bag.Report(message, true, location);
+        var message = $"Cannot convert type '{badBoi}' to '{expected}'";
+        bag.Report(message, true, loc);
     }
 
-    internal static void ReportCannotSubscriptIntoType(this ErrorWarrningBag bag, TextLocation location, TypeSymbol badBoi)
+    internal static void ReportCannotSubscriptIntoType(this ErrorWarrningBag bag, TextLocation location, Typ badBoi)
     {
-        var message = $"Cannot apply subscripting [] to expression of type '{badBoi.Name}'";
+        var message = $"Cannot apply subscripting [] to expression of type '{badBoi}'";
         bag.Report(message, true, location);
     }
 
@@ -71,7 +73,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportNameIsNotAFunction(this ErrorWarrningBag bag, TextLocation location, string name, TypeSymbol type)
+    internal static void ReportNameIsNotAFunction(this ErrorWarrningBag bag, TextLocation location, string name, Typ type)
     {
         var message = $"The name '{name}' of type '{type}' cannot be called";
         bag.Report(message, true, location);
@@ -83,19 +85,19 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, retLocation.Location);
     }
 
-    internal static void ReportReturnIsMissingExpression(this ErrorWarrningBag bag, ILocatable retToken, TypeSymbol expectedType)
+    internal static void ReportReturnIsMissingExpression(this ErrorWarrningBag bag, ILocatable retToken, Typ expectedType)
     {
         var message = $"The return requires an expression of type '{expectedType}'";
         bag.Report(message, true, retToken.Location);
     }
 
-    internal static void ReportNotAllCodePathsReturn(this ErrorWarrningBag bag, FunctionSymbol function)
+    internal static void ReportNotAllCodePathsReturn(this ErrorWarrningBag bag, Function function)
     {
         var message = $"All code paths of '{function}' must return value of type '{function.ReturnType}'";
         bag.Report(message, true, function.Location);
     }
 
-    internal static void ReportReturnWithValueInVoidFunction(this ErrorWarrningBag bag, ILocatable retToken, FunctionSymbol function)
+    internal static void ReportReturnWithValueInVoidFunction(this ErrorWarrningBag bag, ILocatable retToken, Function function)
     {
         var message = $"The function '{function}' returns void, so the return keyword must not be followed by an expression";
         bag.Report(message, true, retToken.Location);
@@ -113,7 +115,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportSubscriptTargetIsReadOnly(this ErrorWarrningBag bag, TypeSymbol type, TextLocation location)
+    internal static void ReportSubscriptTargetIsReadOnly(this ErrorWarrningBag bag, Typ type, TextLocation location)
     {
         var message = $"Cannot assign to subscript of '{type}' -- it is readonly";
         bag.Report(message, true, location);
@@ -125,7 +127,7 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, mainFunc);
     }
 
-    internal static void ReportCouldNotFindMemberForType(this ErrorWarrningBag bag, TextLocation location, TypeSymbol type, string? name)
+    internal static void ReportCouldNotFindMemberForType(this ErrorWarrningBag bag, TextLocation location, Typ type, string? name)
     {
         var message = $"Type '{type}' does not contain a definition for '{name ?? "<null>"}'. Are you sure you spelt it right?";
         bag.Report(message, true, location);
@@ -143,19 +145,19 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportLocalMemberFuncDeclaration(this ErrorWarrningBag bag, LocatableName funcNameToken, TextLocation typeLocation, TypeSymbol type)
+    internal static void ReportLocalMemberFuncDeclaration(this ErrorWarrningBag bag, LocatableName funcNameToken, TextLocation typeLocation, Typ type)
     {
         var message = $"Function members cannot be declared in a local scope, move '{type}.{funcNameToken.Name}' outside of function body";
         bag.Report(message, true, TextLocation.FromTo(typeLocation, funcNameToken.Location));
     }
 
-    internal static void ReportMemberFuncFirstParameterMustMatchOwner(this ErrorWarrningBag bag, TextLocation funcLocation, string name, TypeSymbol owner, TypeSymbol paramType)
+    internal static void ReportMemberFuncFirstParameterMustMatchOwner(this ErrorWarrningBag bag, TextLocation funcLocation, string name, Typ owner, Typ paramType)
     {
         var message = $"The first parameter of member function '{name}' must same as the owner type '{owner}' and not '{paramType}'. Did you forget the owner?";
         bag.Report(message, true, funcLocation);
     }
 
-    internal static void ReportMemberFuncNoParameters(this ErrorWarrningBag bag, TextLocation funcLocation, string name, TypeSymbol owner)
+    internal static void ReportMemberFuncNoParameters(this ErrorWarrningBag bag, TextLocation funcLocation, string name, Typ owner)
     {
         var message = $"Member functions cannot take 0 parameters. The member function '{name}' must a parameter of type '{owner}' as its first";
         bag.Report(message, true, funcLocation);
@@ -173,19 +175,19 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, loc);
     }
 
-    internal static void ReportCannotInstantiateTypeWithNew(this ErrorWarrningBag bag, TypeSymbol guiltyType, TextLocation loc)
+    internal static void ReportCannotInstantiateTypeWithNew(this ErrorWarrningBag bag, Typ guiltyType, TextLocation loc)
     {
         var message = $"The type '{guiltyType}' cannot be instantiated with 'new' as it is either a primitive or a type parameter";
         bag.Report(message, true, loc);
     }
 
-    internal static void ReportTypeHasNoSuchMember(this ErrorWarrningBag bag, TypeSymbol type, LocatableName member)
+    internal static void ReportTypeHasNoSuchMember(this ErrorWarrningBag bag, Typ type, LocatableName member)
     {
         var message = $"The type '{type}' contains no definition for '{member.Name}' (are you sure it is spelt right?)";
         bag.Report(message, true, member.Location);
     }
 
-    internal static void ReportCannotAssignToReadonlyMember(this ErrorWarrningBag bag, TypeSymbol type, string memberName, TextLocation location)
+    internal static void ReportCannotAssignToReadonlyMember(this ErrorWarrningBag bag, Typ type, string memberName, TextLocation location)
     {
         var message = $"Cannot assign to field '{type}.{memberName}' -- it is readonly";
         bag.Report(message, true, location);
@@ -213,7 +215,7 @@ internal static class BinderErrorWarnings
         var message = $"'{name}' is captured by a closure, if you want mutability consider using a reference type (object, list).";
         bag.Report(message, false, location);
     }
-    internal static void ReportTooManyParametersInLocal(this ErrorWarrningBag bag, FunctionSymbol symbol, TextLocation location, int maxLocalParameters)
+    internal static void ReportTooManyParametersInLocal(this ErrorWarrningBag bag, Function symbol, TextLocation location, int maxLocalParameters)
     {
         var message = $"Local function '{symbol.Name}' has more than {maxLocalParameters} parameters, consider using an object";
         bag.Report(message, true, location);
@@ -231,27 +233,27 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
-    internal static void ReportFunctionIllegalVoidTypeArgument(this ErrorWarrningBag bag, FunctionSymbol called, TextLocation location)
+    internal static void ReportFunctionIllegalVoidTypeArgument(this ErrorWarrningBag bag, Function called, TextLocation location)
     {
-        var message = $"A type argument applied to function '{called.Name}' has type '{TypeSymbol.Void}' which is illegal";
+        var message = $"A type argument applied to function '{called.Name}' has type '{Typ.Void}' which is illegal";
         bag.Report(message, true, location);
     }
 
-    internal static void ReportTypeIllegalVoidTypeArgument(this ErrorWarrningBag bag, TypeSymbol type, TextLocation location)
+    internal static void ReportTypeIllegalVoidTypeArgument(this ErrorWarrningBag bag, Typ type, TextLocation location)
     {
-        var message = $"'{TypeSymbol.Void}' was passed as a type argument for generic type '{type.Name}' which is illegal";
+        var message = $"'{Typ.Void}' was passed as a type argument for generic type '{type}' which is illegal";
         bag.Report(message, true, location);
     }
 
-    internal static void ReportCannotInstantiateGenericTypeWithoutTypeArguments(this ErrorWarrningBag bag, TextLocation location, TypeSymbol type, int requiedTypeArgs)
+    internal static void ReportCannotInstantiateGenericTypeWithoutTypeArguments(this ErrorWarrningBag bag, TextLocation location, Typ type, int requiedTypeArgs)
     {
-        var message = $"The generic type '{type.Name}' requires '{requiedTypeArgs}' type arguments";
+        var message = $"The generic type '{type}' requires '{requiedTypeArgs}' type arguments";
         bag.Report(message, true, location);
     }
 
-    internal static void ReportFunctionCannotBeUsedWithTypeArguments(this ErrorWarrningBag bag, TextLocation location, TypeSymbol type)
+    internal static void ReportFunctionCannotBeUsedWithTypeArguments(this ErrorWarrningBag bag, TextLocation location, Typ type)
     {
-        var message = $"Non-generic function type '{type.Name}' cannot be used with type arguments";
+        var message = $"Non-generic function type '{type}' cannot be used with type arguments";
         bag.Report(message, true, location);
     }
 
@@ -262,16 +264,22 @@ internal static class BinderErrorWarnings
     }
 
     internal static void ReportGenericMethodCannotBeUsedWithoutTypeArgumentsForNonGenericType(
-        this ErrorWarrningBag bag, TextLocation location, FunctionSymbol func, TypeSymbol ownerType)
+        this ErrorWarrningBag bag, TextLocation location, Function func, Typ ownerType)
     {
-        var message = $"Unable to infer type arguments for generic method '{func.Name}' for non-generic type '{ownerType.Name}'";
+        var message = $"Unable to infer type arguments for generic method '{func.Name}' for non-generic type '{ownerType}'";
         bag.Report(message, true, location);
     }
 
     internal static void ReportCannotInferTypeArgumentsForGenericMethodAccess(
-        this ErrorWarrningBag bag, TextLocation location, FunctionSymbol func)
+        this ErrorWarrningBag bag, TextLocation location, Function func)
     {
         var message = $"Unable to infer type arguments of generic method '{func.Name}'";
         bag.Report(message, true, location);
+    }
+
+    internal static void ReportCannotCastFunctionType(this ErrorWarrningBag bag, ILocatable location)
+    {
+        var message = $"Impossible to cast function types";
+        bag.Report(message, true, location.Location);
     }
 }

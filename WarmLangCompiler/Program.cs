@@ -1,18 +1,16 @@
 ﻿using WarmLangCompiler.Utils;
-using WarmLangCompiler.Binding;
 using WarmLangCompiler.ILGen;
-using WarmLangCompiler.Interpreter;
 using WarmLangLexerParser;
 using WarmLangAST.Parsed;
 using WarmLangUtility.ErrorReporting;
+using WarmLangCompiler.TypeCheck;
+using WarmLangCompiler.Lowering;
 
 var DEFAULT_PROGRAM = "SyntaxTest/test.wl";
 
 ParsedArgs? parsedArgs = ArgsParser.ParseArgs(args, DEFAULT_PROGRAM);
 if (parsedArgs is null) return (int)ExitCodes.InvalidArgs;
 ParsedArgs pArgs = parsedArgs.Value;
-
-if(pArgs.Interactive) return Interactive.Loop();
 
 var program = pArgs.Program;
 var outfile = pArgs.OutPath ?? Path.Combine(Directory.GetCurrentDirectory(), Path.GetFileName(program));
@@ -36,7 +34,7 @@ if(pArgs.LexerDebug)
 }
 
 var parser = new Parser(tokens, diagnostics);
-ASTNode root = parser.Parse();
+var root = parser.Parse();
 if(pArgs.ParserDebug)
 {
     Console.WriteLine($"Parsed:\n\t{root}");
@@ -47,9 +45,9 @@ if(pArgs.ParserDebug)
     }
 }
 
-var binder = new Binder(diagnostics);
-var boundProgram = binder.BindProgram(root);
-if(pArgs.BinderDebug) Console.WriteLine($"Bound: {boundProgram}");
+var checker = new TypeChecker(diagnostics);
+var typedProgram = checker.TypeCheck(root);
+if(pArgs.BinderDebug) Console.WriteLine($"Bound: {typedProgram}");
 
 if(diagnostics.AnyError())
 {
@@ -59,27 +57,21 @@ if(diagnostics.AnyError())
     return (int)ExitCodes.CompilationError;
 }
 
-if (pArgs.Evaluate)
+typedProgram = new Lowerer(typedProgram).RewriteProgram();
+
+File.WriteAllText(outfile, string.Empty);
+
+Emitter.EmitProgram(outfile, typedProgram, diagnostics, debug: pArgs.EmitterDebug);
+DisplayErrorsAndWarnings();
+if (diagnostics.AnyError())
 {
-    DisplayErrorsAndWarnings();
-    var res = BoundInterpreter.Run(boundProgram);
-    Console.WriteLine($"Evaluated '{program}' -> {res}");
-    return (int)ExitCodes.Success;
+    Console.WriteLine("Exitting...");
+    return (int)ExitCodes.CompilationError;
 }
-else
-{
-    File.WriteAllText(outfile, string.Empty);
-    Emitter.EmitProgram(outfile, boundProgram, diagnostics, debug: pArgs.EmitterDebug);
-    DisplayErrorsAndWarnings();
-    if (diagnostics.AnyError())
-    {
-        Console.WriteLine("Exitting...");
-        return (int)ExitCodes.CompilationError;
-    }
-    DefaultRuntimeConfig.Write(outfile);
-    Console.WriteLine($"Compiled '{program}' to '{outfile}'");
-    return (int)ExitCodes.Success;
-}
+DefaultRuntimeConfig.Write(outfile);
+Console.WriteLine($"Compiled '{program}' to '{outfile}'");
+return (int)ExitCodes.Success;
+
 
 void DisplayErrorsAndWarnings()
 {

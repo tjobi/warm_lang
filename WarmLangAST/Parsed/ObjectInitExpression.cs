@@ -13,7 +13,7 @@ public sealed class ObjectInitExpression : ExpressionNode
     }
 
     public Typ ObjectType { get; }
-    public List<(LocatableName NameToken, ExpressionNode Rhs)> Members { get; }
+    public List<(LocatableName Name, ExpressionNode Value)> Members { get; }
     public string Name => ObjectType.ToString();
     public override string ToString()
     {

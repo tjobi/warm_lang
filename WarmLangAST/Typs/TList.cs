@@ -1,8 +1,13 @@
 namespace WarmLangAST.Typs;
 
-public sealed class TList(TextLocation location, Typ typ) : Typ(location)
+public sealed class TList : Typ
 {
-    public Typ InnerType { get; } = typ;
+    public Typ InnerType { get; }
+
+    internal TList(TextLocation location, Typ typ) : base(location)
+    {
+        InnerType = typ;
+    }
 
     public override string ToString()
     {

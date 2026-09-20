@@ -11,7 +11,7 @@ public sealed class TopLevelTypeDeclaration : TopLevelNode
                                    ILocatable curlClose)
     : base(TextLocation.FromTo(typeKeyword, curlClose))
     {
-        Type = new TName(typeName);
+        Type = Typ.Name(typeName);
         TypeParameters = typeParameters;
         Members = members;
     }

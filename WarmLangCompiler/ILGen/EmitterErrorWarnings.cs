@@ -24,4 +24,9 @@ internal static class EmitterErrorWarnings
         sb.Append(")'");
         bag.Report(sb.ToString(), true, new TextLocation(0,0));
     }
+
+    internal static void ReportNoMainFunction(this ErrorWarrningBag bag)
+    {
+        bag.Report("Program has no main function", true, TextLocation.EmptyFile);
+    }
 }

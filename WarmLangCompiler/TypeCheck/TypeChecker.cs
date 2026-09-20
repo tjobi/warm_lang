@@ -1,0 +1,1129 @@
+using WarmLangAST.Typed;
+using WarmLangAST.Typs;
+using WarmLangAST.Parsed;
+using System.Collections.Immutable;
+using WarmLangUtility.ErrorReporting;
+using WarmLangCompiler.Binding;
+using System.Diagnostics.CodeAnalysis;
+using WarmLangAST.Parsed.NameAccess;
+using WarmLangAST;
+using WarmLangCompiler.Builtins;
+using WarmLangUtility;
+
+namespace WarmLangCompiler.TypeCheck;
+
+using Scope = Dictionary<string, Variable>;
+
+public sealed class TypeChecker
+{
+    private readonly TypeContext _context;
+    private readonly ErrorWarrningBag _diag;
+
+    private readonly Dictionary<string, Function> _functions = [];
+    private readonly Dictionary<string, BlockStatement> _bodyOf = [];
+    private readonly Dictionary<Function, TypedBlockStatement> _typedBodyOf = [];
+    private readonly Stack<Function> _functionStack = [];
+
+    private readonly List<Scope> _scope = [[]];
+    private Scope Globals => _scope[0];
+    private Scope Locals => _scope[^1];
+    private IReadOnlyList<Scope> LocalScopes => _scope[1..];
+
+    public TypeChecker(ErrorWarrningBag diag)
+    {
+        _diag = diag;
+        _context = new TypeContext(diag);
+
+        foreach (var fun in BuiltInFunctions.GetBuiltInFunctions())
+        {
+            _functions[fun.Name] = fun;
+            Globals[fun.Name] = fun;
+        }
+        _context.PrepareBuiltInMembers();
+    }
+
+    public TypedProgram TypeCheck(ASTRoot program)
+    {
+        CheckTypeDeclarations(program.GetChildrenOf<TopLevelTypeDeclaration>());
+        CheckFunctionDeclarations(program.GetChildrenOf<TopLevelFuncDeclaration>());
+        var globals = CheckGlobalVariableDeclarations(program.GetChildrenOf<TopLevelVarDeclaration>());
+        var (main, scriptMain) = CheckMainFunction(program);
+
+        foreach (var (fname, body) in _bodyOf)
+        {
+            var function = _functions[fname];
+            using var scopeToken = _context.PushTypeParameters(function.TypeParameters);
+            var locals = PushVarScope();
+            TypedBlockStatement typedBody;
+            {
+                _functionStack.Push(function);
+                foreach(var param in function.Parameters)
+                {
+                    if(!locals.TryAdd(param, param))
+                        _diag.ReportNameAlreadyDeclared(param);
+                }
+                typedBody = TypeCheckBlock(body);
+            }
+            PopVarScope();
+            _context.PopTypeParameters(scopeToken);
+
+            _typedBodyOf[function] = typedBody;
+        }
+
+        var res = new TypedProgram(
+            main ?? scriptMain, 
+            _typedBodyOf.ToImmutableDictionary(),
+            globals, 
+            _context 
+        );
+        return res;
+    }
+
+    private Scope PushVarScope() 
+    {
+        var toAdd = new Scope();
+        _scope.Add(toAdd);
+        return toAdd;
+    }
+    private Scope PopVarScope()
+    {
+        if (_scope.Count == 0)
+            throw new Exception("Cannot pop scope when no scopes are active");
+        var top = Locals;
+        _scope.RemoveAt(_scope.Count - 1);
+        return top;
+    }
+
+    private bool TryAddLocalVariable(LocatableName name, Variable var)
+    {
+        if (_scope.Count == 0)
+            throw new Exception("Cannot add local variable when no local scope is active");
+        var top = Locals;
+        if (top.ContainsKey(name))
+        {
+            _diag.ReportNameAlreadyDeclared(name);
+            return false;
+        }
+        top[name] = var;
+        return true;
+    }
+
+    private (Function? Main, Function? Script) CheckMainFunction(ASTRoot program)
+    {
+        var globalStatements = program.GetChildrenOf<TopLevelArbitraryStament>();
+        var main = _functions.GetValueOrDefault("main");
+        Function? scriptMain = null;
+        if (globalStatements.Any())
+        {
+            if (main is not null)
+                _diag.ReportProgramHasBothMainAndTopLevelStatements(main.Location);
+
+            scriptMain = Function.Factory.CreateMain("__wl_script_main");
+            var stmnts = globalStatements.Select(s => s.Statement).ToImmutableArray();
+            var start = stmnts.First();
+            var end = stmnts.Last();
+            var body = new BlockStatement(start, stmnts, end);
+            _functions[scriptMain.Name] = scriptMain;
+            _bodyOf[scriptMain.Name] = body;
+        }
+        return (main, scriptMain);
+    }
+
+    private ImmutableArray<TypedVarDeclaration> CheckGlobalVariableDeclarations(IEnumerable<TopLevelVarDeclaration> decls)
+    {
+        return [.. decls.Select(d => TypeCheckGlobalVarDecl(d.Declaration))];
+    }
+
+    private TypedVarDeclaration TypeCheckGlobalVarDecl(VarDeclaration decl)
+    {
+        var rhs = TypeCheckExpression(decl.RightHandSide);
+        if (decl.Type is null && rhs.Type is TVoid)
+            _diag.ReportCannotAssignVoidToImplicitlyTypedVariable(decl.Identifier, rhs.Location);
+        
+        var name = decl.Identifier.Name;
+        var var = new GlobalVariable(name, rhs.Type, decl.Identifier.Location);
+        if (decl.Type is not null)
+        {
+            _context.CheckType(decl.Type);
+            rhs = TypeCheckConversion(decl.Type, rhs);
+
+            if (decl.Type is TVoid)
+                _diag.ReportTypeVoidIsNotValidHere(decl.Type.Location);
+        }
+
+        if (!Globals.TryAdd(name, var))
+            _diag.ReportNameAlreadyDeclared(decl.Identifier);
+
+        return new TypedVarDeclaration(decl, var, rhs);
+    }
+
+    private TypedExpression TypeCheckConversion(Typ? type, TypedExpression rhs, bool allowExplicit = false)
+    {
+        if (type is null) return rhs;
+        //Any none-value type is implicitly convertible to null
+        if (rhs is TypedConstantExpression { Constant: NullConstant} && !_context.IsValueType(type))
+            return rhs;
+
+        //TODO: for type inference put a unify here
+        if (_context.Equality(type, rhs.Type)) return rhs;
+        
+        //No other types are implicitly convertible - but for now some are explicitly convertible
+        //  int -> string, int -> bool
+        //  bool -> int, bool -> string
+        //  string -> int
+        //I imagine we can add more by checkign for functions 'toString()' and similar
+        var conversion = Conversion.GetConversion(_context, rhs.Type, type);
+        if (!conversion.Exists)
+        {
+            if (!_context.Equality(type, Typ.WithNoLocation.Error) || !_context.Equality(type, Typ.WithNoLocation.Error))
+            {
+                _diag.ReportCannotConvertToType(rhs, type, rhs.Type);
+            }
+            return new TypedErrorExpression(rhs.Node);
+        }
+        if (conversion.IsExplicit && !allowExplicit)
+        {
+            _diag.ReportCannotImplicitlyConvertToType(rhs, type, rhs.Type);
+            return new TypedErrorExpression(rhs.Node);
+        }
+        if (conversion.IsIdentity)
+            return rhs;
+        return new TypedTypeConversionExpression(rhs.Node, type, rhs);
+    }
+    private TypedExpression TypeCheckConversion(Typ? type, ExpressionNode rhs, bool allowExplicit = false)
+    {
+        return TypeCheckConversion(type, TypeCheckExpression(rhs), allowExplicit);
+    }
+
+    private TypedExpression TypeCheckExpression(ExpressionNode expr, bool expectCallable = false)
+    {
+        return expr switch
+        {
+            CallExpression ce => TypeCheckCallExpression(ce),
+            AccessExpression ae => TypeCheckAccessExpr(ae),
+            UnaryExpression ue => TypeCheckUnary(ue),
+            BinaryExpression be => TypeCheckBinary(be),
+            ListInitExpression le => TypeCheckListLiteral(le),
+            ConstExpression ce => TypeCheckConstant(ce),
+            AssignmentExpression assignment => TypeCheckAssignment(assignment),
+            ObjectInitExpression se => TypeCheckObjectInit(se),
+            FuncTypeApplication application => TypeFuncTypeApplication(application, expectCallable),
+            LambdaExpression lambda => TypeCheckLambda(lambda),
+            ErrorExpression => new TypedErrorExpression(expr),
+            _ => throw new NotImplementedException($"{nameof(TypeCheckExpression)} failed on ({expr.Location})-'{expr}'")
+        };
+    }
+
+    private TypedExpression TypeCheckLambda(LambdaExpression expr)
+    {
+        throw new NotImplementedException();
+    }
+
+    private TypedExpression TypeFuncTypeApplication(FuncTypeApplication application, bool expectCallable)
+    {
+        throw new NotImplementedException();
+    }
+
+    private TypedExpression TypeCheckObjectInit(ObjectInitExpression se)
+    {
+        if (!_context.TryGetTypeInfo(se.ObjectType, out var info))
+        {
+            _diag.ReportTypeNotFound(_context.GetFullTypeName(se.ObjectType), se.ObjectType.Location);
+            se.Members.ForEach(m => TypeCheckExpression(m.Value));
+            return new TypedErrorExpression(se);
+        }
+        if (info.Type is not (TName or TApp))
+        {
+            _diag.ReportCannotInstantiateTypeWithNew(se.ObjectType, se.ObjectType.Location);
+            return new TypedErrorExpression(se);
+        }
+
+        var initialisedFields = ImmutableArray.CreateBuilder<(MemberField, TypedExpression)>();
+        foreach (var (name, val) in se.Members)
+        {
+            if (!info.Members.TryGetValue(name, out var member) || member is not MemberField mf)
+            {
+                _diag.ReportTypeHasNoSuchMember(info.Type, name);
+                continue;
+            }
+            var trhs = TypeCheckConversion(mf.Type, val);
+            initialisedFields.Add((mf, trhs));
+        }
+        return new TypedObjectInitExpression(se, info.Type, initialisedFields.ToImmutable());
+    }
+
+    private TypedExpression TypeCheckAssignment(AssignmentExpression assignment)
+    {
+        var x = TypeCheckAccess(assignment.Access);
+        if (x is TypedInvalidAccess)
+            return new TypedErrorExpression(assignment);
+        if (x is TypedSubscriptAccess subscript && subscript.IsReadOnly)
+        {
+            _diag.ReportCannotSubscriptIntoType(x.Location, subscript.Type);
+            return new TypedErrorExpression(assignment);
+        }
+        if (x is TypedMemberAccess { Member: MemberField field} && field.IsReadOnly)
+        {
+            _diag.ReportCannotAssignToReadonlyMember(x.Type, field.Name, x.Location);
+            return new TypedErrorExpression(assignment);
+        }
+
+        var rhs = TypeCheckConversion(x.Type, assignment.RightHandSide);
+        return new TypedAssignmentExpression(assignment, x, rhs);
+    }
+
+    private TypedExpression TypeCheckConstant(ConstExpression ce, Typ? expectedType = null)
+    {
+        return ce.Value switch
+        {
+            IntConstant => new TypedConstantExpression(ce, Typ.WithNoLocation.Int),
+            BoolConstant => new TypedConstantExpression(ce, Typ.WithNoLocation.Bool),
+            StringConstant => new TypedConstantExpression(ce, Typ.WithNoLocation.String),
+            NullConstant when expectedType is not null && !expectedType.IsValueType() => new TypedConstantExpression(ce, expectedType),
+            NullConstant => throw new Exception("Compiler error - Cannot typecheck null constant without an expected type"),
+            _ => throw new NotImplementedException($"TypeCheckConstant not implemented for {ce.GetType().Name}")
+        };
+    }
+
+    private TypedExpression TypeCheckListLiteral(ListInitExpression le)
+    {
+        if (le.IsEmptyList)
+        {
+            _diag.ReportFeatureNotImplemented(le.Location, "empty list literals - and type inference");
+            return new TypedErrorExpression(le);
+        }
+        
+        var boundFirst = TypeCheckExpression(le.Elements[0]);
+        var innerType = boundFirst.Type;
+        ImmutableArray<TypedExpression> elements = [boundFirst, .. le.Elements.Select(e => CheckExpression(e, innerType))];
+        return new TypedListExpression(le, innerType, elements);
+    }
+
+    private TypedExpression TypeCheckBinary(BinaryExpression be)
+    {
+        var left = TypeCheckExpression(be.Left);
+        var right = TypeCheckExpression(be.Right);
+        if (left.Type is TError || right.Type is TError)
+            return new TypedErrorExpression(be);
+        
+        var op = TypedBinaryOperator.Bind(_context, be.Operator, left, right);
+        if (op is null) 
+        {
+            _diag.ReportBinaryOperatorCannotBeApplied(be.Location, be.Operator, left.Type, right.Type);
+            return new TypedErrorExpression(be);
+        }
+        return new TypedBinaryExpression(be, left, op, right);
+    }
+
+    private TypedExpression TypeCheckUnary(UnaryExpression ue)
+    {
+        var e = TypeCheckExpression(ue.Expression);
+        if (e.Type is TError)
+            return new TypedErrorExpression(ue);
+        
+        var op = TypedUnaryOperator.Bind(_context, ue.Operator, e);
+        if (op is null)
+        {
+            _diag.ReportUnaryOperatorCannotBeApplied(ue.Location, ue.Operator, e.Type);
+            return new TypedErrorExpression(ue);
+        }
+        return new TypedUnaryExpression(ue, op, e);
+    }
+
+    private TypedExpression TypeCheckAccessExpr(AccessExpression ae)
+    {
+        var access = TypeCheckAccess(ae.Access);
+        if (access.Type is TError)
+            return new TypedErrorExpression(ae);
+        return new TypedAccessExpression(ae, access);
+    }
+
+    private TypedAccess TypeCheckAccess(Access access)
+    {
+        switch(access)
+        {
+            case NameAccess nameAccess:
+                //TODO: This doesn't adjust for the case where F is a generic.
+                var name = nameAccess.Name;
+                Variable? var;
+                if (TryGetGlobal(name, out var))
+                {
+                    if (var is Function f)
+                        return new TypedFuncAccess(access, f);
+                    return new TypedNameAccess(access, var);
+                }
+                
+                if (TryGetLocal(name, out var))
+                {
+                    if (var is Function f)
+                        return new TypedFuncAccess(access, f);
+                    return new TypedNameAccess(access, var);
+                }
+                _diag.ReportNameDoesNotExist(nameAccess.Location, name);
+                return new TypedInvalidAccess();
+            case AccessPredefinedType t:
+                {
+                    var type = _context.TryGetTypeInfo(t.Type, out var typeInfo) ? typeInfo.Type : Typ.Error(t.Type.Location);
+                    return new TypedPredefinedTypeAccess(access, type);
+                }
+            case MemberAccess member:
+                {
+                    var target = TypeCheckAccess(member.Target);
+                    var targetType = target.Type;
+                    if (targetType is TError) 
+                        return new TypedInvalidAccess();
+                    if (!_context.TryGetTypeInfo(targetType, out var typeInfo))
+                    {
+                        _diag.ReportTypeNotFound(targetType.ToString(), member.MemberToken.Location);
+                        return new TypedInvalidAccess();
+                    }
+                    if (!typeInfo.TryGetMember(member.MemberToken.Name, out var memberInfo))
+                    {
+                        _diag.ReportTypeHasNoSuchMember(targetType, member.MemberToken);
+                        return new TypedInvalidAccess();
+                    }
+                    //TODO: might have to do something for functions - and especially method captures
+                    return new TypedMemberAccess(access, target, memberInfo);
+                }
+             case ExprAccess exprAccess:
+                {
+                    var expr = TypeCheckExpression(exprAccess.Expression);
+                    return new TypedExprAccess(expr);
+                }
+            case SubscriptAccess sa:
+                {
+                    var boundTarget = TypeCheckAccess(sa.Target);
+                    if (!_context.IsSubscriptable(boundTarget.Type, out var subscript))
+                    {
+                        _diag.ReportCannotSubscriptIntoType(sa.Location, boundTarget.Type);
+                        return new TypedInvalidAccess();
+                    }
+                    var boundIndexExpr = TypeCheckExpression(sa.Index);
+                    return new TypedSubscriptAccess(boundTarget, boundIndexExpr, subscript.Type, subscript.IsReadOnly);
+                }
+            case InvalidAccess:
+                return new TypedInvalidAccess();
+            default: 
+                throw new NotImplementedException($"TypeCheckAccess not implemented for {access.GetType().Name}");
+        }
+    }
+
+    /** Four cases to consider:
+        1. a type cast - bool(25), string(myVar) ... 
+        2. a method/extension call - obj.f(arg1, ..., argN)
+        3. a static method call - ObjType.f(arg1, ..., argN)
+        4. a standard call - f(arg1, ..., argN)
+    */
+    private TypedExpression TypeCheckCallExpression(CallExpression ce)
+    {
+        //CASE 1:
+        if (ce.Arguments is [var x] && ce.Called is AccessPredefinedType t)
+            return TypeCheckTypeCast(ce, t.Type, x);
+        
+        var (acc, f) = TypeCheckAccessCallable(ce.Called);
+
+        if (acc is null || f is null)
+            return new TypedErrorExpression(ce);
+
+        if (f.OwnerType is {} owner) 
+            return TypeCheckMethodCall(ce, acc, f, owner);
+        
+        var argsCount = f.Parameters.Length;
+        if (argsCount != ce.Arguments.Count)
+        {
+            _diag.ReportFunctionCallMismatchArguments(ce.Location, f.Name, argsCount, ce.Arguments.Count);
+            return new TypedErrorExpression(ce);
+        }
+
+        var typedArgs = ce.Arguments.Zip(f.Parameters, (arg, param) => CheckExpression(arg, param.Type)).ToImmutableArray();
+
+        if (f is FunctionTypeApp fta)
+        {
+            if (fta.TypeArguments.Any(targ => targ is TVoid))
+            {
+                _diag.ReportFunctionIllegalVoidTypeArgument(f, ce.Location);
+                return new TypedErrorExpression(ce);
+            }
+        }
+        
+        return new TypedCallExpression(ce, acc, typedArgs, f.ReturnType, []);
+    }
+
+    private TypedExpression TypeCheckMethodCall(CallExpression ce, TypedAccess acc, Function f, Typ owner)
+    {
+        throw new NotImplementedException();
+    }
+
+    private (TypedAccess? Acc, Function? Func) TypeCheckAccessCallable(Access called)
+    {
+        var acc = TypeCheckAccess(called);
+        if (acc is TypedInvalidAccess) return (null, null);
+
+        if (acc.Type is not TFun)
+        {
+            _diag.ReportExpectedFunctionName(called.Location);
+            return (null, null);
+        }
+
+        Function? func = acc switch
+        {
+            TypedFuncAccess f => f.Func,
+            TypedMemberAccess { Member: MemberFunc f} => f.Function,
+            TypedExprAccess { Expression: TypedFuncTypeApplication f} => f.Specialized,
+            _ => null
+        };
+        return (acc, func);
+    }
+
+    private TypedExpression TypeCheckTypeCast(CallExpression ce, Typ t, ExpressionNode arg)
+    {
+        var targ = TypeCheckExpression(arg);
+        if (targ.Type is TError)
+            return new TypedErrorExpression(ce);
+        if (t is TFun)
+        {
+            _diag.ReportCannotCastFunctionType(ce.Location.AsLocatable());
+            return new TypedErrorExpression(ce);
+        }
+        return TypeCheckConversion(t, targ, allowExplicit: true);
+    }
+
+    private TypedExpression CheckExpression(ExpressionNode expr, Typ expectedType)
+    {
+        return TypeCheckConversion(expectedType, TypeCheckExpression(expr));
+    }
+
+    private TypedStatement TypeCheckStatement(StatementNode statement)
+    {
+        return statement switch
+        {
+            BlockStatement st => TypeCheckBlock(st),
+            VarDeclaration varDecl => TypeCheckLocalVarDecl(varDecl),
+            FuncDeclaration funcDecl => TypeCheckLocalFunctionDecl(funcDecl),
+            IfStatement ifStatement => TypeCheckIf(ifStatement),
+            WhileStatement @while => TypeCheckWhile(@while),
+            ReturnStatement ret => TypeCheckReturn(ret),
+            ExprStatement expr => TypeCheckExprStatement(expr),
+            ErrorStatement error => new TypedErrorStatement(error),
+            _ => throw new NotImplementedException($"Bind statement for {statement}"),
+        };
+    }
+
+    private TypedStatement TypeCheckExprStatement(ExprStatement expr)
+    {
+        var typedExpr = TypeCheckExpression(expr.Expression);
+        return new TypedExprStatement(expr, typedExpr);
+    }
+
+    private TypedStatement TypeCheckReturn(ReturnStatement ret)
+    {
+        if (_functionStack.Count == 0)
+        {
+            _diag.ReportCannotReturnOutsideFunction(ret);
+            return new TypedErrorStatement(ret);
+        }
+
+        var currentFunction = _functionStack.Peek();
+        var expectedReturnType = currentFunction.ReturnType;
+
+        if (ret.Expression is null && !expectedReturnType.Equals(Typ.WithNoLocation.Void))
+        {
+            _diag.ReportReturnIsMissingExpression(ret.ReturnLocation, expectedReturnType);
+        }
+
+        var typedExpr = ret.Expression is not null ? CheckExpression(ret.Expression, expectedReturnType) : null;
+
+        return new TypedReturnStatement(ret, typedExpr);
+    }
+
+    private TypedWhileStatement TypeCheckWhile(WhileStatement wile)
+    {
+        var cond = CheckExpression(wile.Condition, Typ.WithNoLocation.Bool);
+        var performAfter = wile.Continue.Select(e => TypeCheckExpression(e)).ToImmutableArray();
+        PushVarScope();
+        var body = TypeCheckStatement(wile.Body);
+        PopVarScope();
+        return new TypedWhileStatement(wile, cond, body, @continue: performAfter);
+    }
+
+    private TypedIfStatement TypeCheckIf(IfStatement @if)
+    {
+        var cond = CheckExpression(@if.Condition, Typ.WithNoLocation.Bool);
+        var thenPath = TypeCheckStatement(@if.Then);
+        var elsePath = @if.Else is not null ? TypeCheckStatement(@if.Else) : null;
+        return new TypedIfStatement(@if, cond, thenPath, elsePath);
+    }
+
+    private TypedFunctionDeclaration TypeCheckLocalFunctionDecl(FuncDeclaration function)
+    {
+        var fname = function.NameToken.Name;
+        if (NameExists(fname))
+        {
+            _diag.ReportNameAlreadyDeclared(function.NameToken);
+        }
+        var tparams = function.TypeParams;
+        using var scopeToken = _context.PushTypeParameters(tparams);
+        foreach (var (typ, name) in function.Params) 
+            _context.CheckType(typ);
+        var tparamsType = tparams?.ToImmutableArray();
+        var retType = function.ReturnType ?? Typ.WithNoLocation.Void;
+        var ftype = Typ.Fun(retType, function.Params.Select(p => p.type), function.Location);
+        var paramss = function.Params.Select((p,i) => new Parameter(p.name, p.type, i)).ToImmutableArray();
+        var func = new Function(function.NameToken, tparamsType, paramss, ftype, retType);
+        
+        if (!TryAddLocalVariable(function.NameToken, func))
+        {
+            _diag.ReportNameAlreadyDeclared(function.NameToken);
+        }
+
+        var funLocals = PushVarScope();
+        TypedBlockStatement body;
+        {
+            _functionStack.Push(func);
+            foreach(var param in paramss)
+            {
+                if(!funLocals.TryAdd(param.Name, param))
+                {
+                    _diag.ReportNameAlreadyDeclared(param);
+                }
+            }
+            body = TypeCheckBlock(function.Body, pushScope: false);
+        }
+        PopVarScope();
+        _context.PopTypeParameters(scopeToken);
+
+        _functions[fname] = func;
+        _typedBodyOf[func] = body;
+        return new(function, func);
+    }
+
+    private TypedVarDeclaration TypeCheckLocalVarDecl(VarDeclaration decl)
+    {
+        var rhs = TypeCheckExpression(decl.RightHandSide);
+        if (decl.Type is null && rhs.Type is TVoid)
+            _diag.ReportCannotAssignVoidToImplicitlyTypedVariable(decl.Identifier, rhs.Location);
+        
+        var name = decl.Identifier;
+        var var = new LocalVariable(name, rhs.Type, decl.Identifier.Location);
+        if (decl.Type is not null)
+        {
+            _context.CheckType(decl.Type);
+            rhs = TypeCheckConversion(decl.Type, rhs);
+
+            if (decl.Type is TVoid)
+                _diag.ReportTypeVoidIsNotValidHere(decl.Type.Location);
+        }
+
+        //TODO: I don't suppose we allow saving a polymorphic type in a variable ... 
+        if (!TryAddLocalVariable(name, var))
+            _diag.ReportNameAlreadyDeclared(name);
+
+        return new TypedVarDeclaration(decl, var, rhs);
+    }
+
+    private TypedBlockStatement TypeCheckBlock(BlockStatement st, bool pushScope = true)
+    {
+        if (pushScope)
+            PushVarScope();
+        var block = st.Children.Select(TypeCheckStatement);
+        if (pushScope)
+            PopVarScope();
+        return new TypedBlockStatement(st, [.. block]);
+    }
+
+    public void CheckTypeDeclarations(IEnumerable<TopLevelTypeDeclaration> typeDeclarations)
+    {
+        foreach (var decl in typeDeclarations)
+        {
+            if(!_context.TryAddType(decl.Type, decl.TypeParameters))
+            {
+                _diag.ReportTypeAlreadyDeclared(decl.Type);
+            }
+        }
+
+        foreach (var decl in typeDeclarations)
+        {
+            if(!_context.TryGetTypeInfo(decl.Type, out var typeInfo))
+            {
+                throw new Exception("This should never happen, as we just added the type to the context");
+            }
+            var tparamsNames = typeInfo.TypeParameters?.Select(tp => tp.Name).ToHashSet();
+            foreach(var member in decl.Members)
+            {
+                var mfv = _context.GetFreeTypeVariables(member.Type);
+                if(tparamsNames is not null && !mfv.IsSubsetOf(tparamsNames))
+                {
+                    var freeVars = mfv.Except(tparamsNames);
+                    var freeVarsStr = string.Join(", ", freeVars);
+                    _diag.Report($"The type of member '{member}' unbound type variables: {freeVarsStr}", true, member.Type.Location);
+                }
+                Typ typ = member.Type;
+                if (typeInfo.TypeParameters is {} ts) 
+                {
+                    var subst = ts.ToDictionary(tp => tp.Name, tp => (Typ)Typ.Parameter(tp.Name, tp.Location));
+                    typ = _context.SubstituteTypeParameters(member.Type, subst);
+                }
+                var memberFld = new MemberField(member.Name, typ);
+                if(!typeInfo.TryAddMember(memberFld))
+                {
+                    _diag.Report("Member already defined: " + member.Name, true, member.Name.Location);
+                }
+                
+            }
+        }
+    }
+
+    public void CheckFunctionDeclarations(IEnumerable<TopLevelFuncDeclaration> functionDeclarations)
+    {
+        foreach (var decl in functionDeclarations)
+        {
+            var function = decl.Declaration;
+            var fname = function.NameToken.Name;
+            if (NameExists(fname))
+            {
+                _diag.Report("Function already defined: " + fname, true, decl.Location);
+                continue;
+            }
+            var tparams = function.TypeParams;
+            using var scopeToken = _context.PushTypeParameters(tparams);
+            foreach (var (typ, name) in function.Params)
+            {
+                _context.CheckType(typ);
+            }
+            var tparamsType = tparams?.ToImmutableArray();
+            // var retType = function.ReturnType ?? Typ.WithNoLocation.Void;
+            // var paramTypes = function.Params.Select(p => p.type).ToImmutableArray();
+            var retType = _context.SubstituteTypeParametersFromContext(function.ReturnType ?? Typ.WithNoLocation.Void);
+            var paramTypes = function.Params.Select(p => _context.SubstituteTypeParametersFromContext(p.type));
+            foreach (var t in paramTypes.Append(retType)) _context.CheckType(t);
+
+            var ftype = Typ.Fun(retType, paramTypes, decl.Location);
+            var paramss = function.Params.Zip(paramTypes).Select((p,i) => new Parameter(p.First.name, p.Second, i)).ToImmutableArray();
+            var func = new Function(function.NameToken, tparamsType, paramss, ftype, retType);
+            _functions[fname] = func;
+            _bodyOf[fname] = function.Body;
+            _context.PopTypeParameters(scopeToken);
+            Globals[fname] = func;
+        }
+    }
+
+    private bool TryGetLocal(string name, [NotNullWhen(true)] out Variable? variable)
+    {
+        foreach (var level in LocalScopes)
+        {
+            if (level.TryGetValue(name, out variable))
+                return true;
+        }
+        variable = null;
+        return false;
+    }
+
+    private bool TryGetGlobal(string name, [NotNullWhen(true)] out Variable? variable)
+    {
+        return Globals.TryGetValue(name, out variable);
+    }
+
+    private bool NameExists(string name)
+    {
+        return TryGetGlobal(name, out var _) || TryGetLocal(name, out var _);
+    }
+}
+
+public static class TypExtensions
+{
+    extension(Typ t)
+    {
+        public bool IsTypeParameter() => t is TParameter;
+        public bool IsTypeVariable() => t is TVar;
+        public bool IsValueType() => t is TInt or TBool;
+    }
+}
+
+public class TypeContext(ErrorWarrningBag diag) : ITypeContext
+{
+    private readonly Dictionary<string, TypeInfo> _types = [];
+    private readonly Stack<HashSet<string>> _typeParameterScope = new();
+
+    internal void CheckType(Typ typ)
+    {
+        switch (typ)
+        {
+            case TName {Name: var name, Location: var loc}:
+                if (!Exists(name))
+                    diag.ReportTypeNotFound(name, loc);
+                break;
+            case TParameter {Name: var tparam, Location: var loc}:
+                if (!Exists(tparam))
+                    diag.ReportTypeNotFound(tparam, loc);
+                break;
+            case TList tlist:
+                CheckType(tlist.InnerType);
+                break;
+            case TFun tfun:
+                foreach (var paramType in tfun.ParameterTypes)
+                {
+                    CheckType(paramType);
+                }
+                CheckType(tfun.ReturnType);
+                break;
+            case TString or TInt or TBool or TVoid or TError or BadTyp or TVar: 
+                break;
+            default:
+                throw new NotImplementedException($"CheckType not implemented for type {typ.GetType().Name}");
+        }
+    }
+
+    internal TypeContextScopeToken PushTypeParameters(IList<TParameter>? tparams)
+    {
+        if (tparams is not null)
+        {
+            _typeParameterScope.Push([.. tparams.Select(tp => tp.Name)]);
+        }
+        return new(this, activate: tparams is not null);
+    }
+
+    private void PopTypeParameters()
+    {
+        if(_typeParameterScope.Count > 0) 
+            _typeParameterScope.Pop();
+    }
+    public void PopTypeParameters(TypeContextScopeToken token) => token.Dispose();
+
+    internal bool TryAddType(TName type, IList<TParameter>? tparams)
+    {
+        if (_types.ContainsKey(type.Name))
+        {
+            return false;
+        }
+        var typeInfo = new TypeInfo(type, tparams?.ToImmutableArray());
+        _types[type.Name] = typeInfo;
+        return true;
+    }
+
+    public void PrepareBuiltInMembers()
+    {
+        foreach (var (typ, members) in BuiltinMembers.CreateMembersForBuiltins())
+        {
+            var name = GetInternalTypeName(typ);
+            if (_types.ContainsKey(name)) 
+                throw new Exception($"Built-in type '{name}' already exists in type context -- compiler bug!");
+            var typeParameters = GetFreeTypeVariables(typ)
+                                .Select(t => Typ.Parameter(t, TextLocation.EmptyFile))
+                                .ToImmutableArray();
+            var info = _types[name] = new TypeInfo(typ, typeParameters);
+            foreach (var member in members)
+                if (!info.TryAddMember(member))
+                    throw new Exception("Built-in member already exists in type context -- compiler bug!");
+        }
+    }
+
+    private static bool TryGetNameOfTyp(Typ typ, [NotNullWhen(true)] out string? name)
+    {
+        name = typ switch
+        {
+            TName tname => tname.Name,
+            TParameter or TVar or TVoid or TError or BadTyp or TFun => null, //TODO: Are these extendable or not?
+            TString => "__WL_STRING",
+            TInt => "__WL_INT",
+            TBool => "__WL_BOOL",
+            TList tl => "__WL_LIST",
+            _ => null
+        };
+        return name is not null;
+    }
+
+    internal bool TryGetTypeInfo(Typ typ, [NotNullWhen(true)] out TypeInfo? typeInfo)
+    {
+        typeInfo = null;
+        if (TryGetNameOfTyp(typ, out var name))
+        {
+            return TryGetTypeInfo(name, out typeInfo);
+        }
+        return false;
+    }
+    internal bool TryGetTypeInfo(TName type, [NotNullWhen(true)] out TypeInfo? typeInfo)
+    {
+        return TryGetTypeInfo(type.Name, out typeInfo);
+    }
+    private bool TryGetTypeInfo(string name, [NotNullWhen(true)] out TypeInfo? typeInfo)
+    {
+        return _types.TryGetValue(name, out typeInfo);
+    }
+
+    internal static TypeSchema Mono(Typ type) => TypeSchema.Mono(type);
+    internal static TypeSchema Forall(Typ type, List<TParameter> typeParameters) => TypeSchema.Forall(type, typeParameters);
+
+    internal abstract class TypeSchema(Typ type)
+    {
+        public Typ Type { get; } = type;
+
+        public abstract Typ Instantiate();
+        
+        public static ForallSchema Forall(Typ type, List<TParameter> typeParameters) => new(type, typeParameters);
+        public static MonoSchema Mono(Typ type) => new(type);
+
+        internal class MonoSchema(Typ typ) : TypeSchema(typ)
+        {
+            public override Typ Instantiate() => Type;
+        }
+
+        internal class ForallSchema(Typ type, List<TParameter> typeParameters) : TypeSchema(type)
+        {
+            public List<TParameter> TypeParameters { get; } = typeParameters;
+
+            public override Typ Instantiate()
+            {
+                throw new NotImplementedException();
+            }
+        }
+    }
+    
+    internal TypeSchema GetTypeSchema(TypeInfo t)
+    {
+        var type = t.Type;
+        if (t.HasTypeParameters)
+            return TypeSchema.Forall(type, [.. t.TypeParameters.Value]);
+        else
+            return TypeSchema.Mono(type);
+    }
+
+
+
+    public HashSet<string> GetFreeTypeVariables(Typ t)
+    {
+        return t switch
+        {
+            TString or TInt or TBool or TVoid or TError or BadTyp or TVar => [],
+            TName { Name: var name } => Exists(name) ? [] : [name],
+            TParameter tp when TypeParameterExistsInScope(tp.Name) => [],
+            TParameter tp => [tp.Name],
+            TFun tf => [.. tf.ParameterTypes.SelectMany(GetFreeTypeVariables), .. GetFreeTypeVariables(tf.ReturnType)],
+            TList tl => GetFreeTypeVariables(tl.InnerType),
+            _ => throw new NotImplementedException($"GetFreeTypeVariables not implemented for type {t.GetType().Name}"),
+        };
+    }
+
+    private bool TypeParameterExistsInScope(string name)
+    {
+        return _typeParameterScope.Any(scope => scope.Contains(name));
+    }
+
+    private bool Exists(string name)
+    {
+        return TryGetTypeInfo(name, out var _) || TypeParameterExistsInScope(name);
+    }
+
+    public record SubscriptResult(Typ Type, bool IsReadOnly);
+    internal bool IsSubscriptable(Typ type, [NotNullWhen(true)] out SubscriptResult? resultType)
+    {
+        resultType = null;
+        if (!HasFunction(type, "__item", out var f))
+            return false;
+        //TODO: Should probably be a property of the member?
+        resultType = new SubscriptResult(f.ReturnType, IsReadOnly: false);
+        return resultType is not null;
+    }
+
+    public bool Equality(Typ a, Typ b)
+    {
+        //TODO: fix this
+        return Typ.TypEquals(a, b);
+    }
+
+    public bool HasFunction(Typ a, string name, IEnumerable<Typ>? typeArgs = null, IEnumerable<Typ>? args = null)
+    {
+        return HasFunction(a, name, out var _, typeArgs, args);
+    }
+
+    private bool HasFunction(Typ a, string name, [NotNullWhen(true)] out Function? f, 
+                             IEnumerable<Typ>? typeArgs = null,
+                             IEnumerable<Typ>? args = null)
+    {
+        f = null;
+        if (!_types.TryGetValue(GetInternalTypeName(a), out var info)) 
+            return false;
+        
+        if (!info.TryGetMember(name, out var member) || member is not MemberFunc method)
+            return false;
+        
+        f = method.Function;
+        return f is not null
+            && f.Name == name
+            && args is not null && f.Parameters.Select(p => p.Type).SequenceEqual(args);
+            //TODO: typeArgs?
+    }
+
+    private static string GetInternalTypeName(Typ a) => a switch
+    {
+        TInt => "int",
+        TBool => "bool",
+        TString => "string",
+        TVoid => "void",
+        TError => "error",
+        TName tname => tname.Name,
+        TList => "List",
+        _ => throw new NotImplementedException($"TypeName not implemented for type {a.GetType().Name}")
+    };
+
+    public static bool TryGetTypeName(Typ a, [NotNullWhen(true)] out string? name)
+    {
+        name = a switch
+        {
+            TInt => "int",
+            TBool => "bool",
+            TString => "string",
+            TVoid => "void",
+            TError => "error", BadTyp => "bad",
+            TName tname => tname.Name,
+            TList => "List",
+            TParameter tp => tp.Name,
+            _ => null //TFun or TVar or BadType
+        };
+        return name is not null;
+    }
+
+    public string GetFullTypeName(Typ a)
+    {
+        switch (a)
+        {
+            case TName tname:
+                if (_types.TryGetValue(tname.Name, out var info) && info.HasTypeParameters)
+                {
+                    var typeParams = string.Join(", ", info.TypeParameters.Value.Select(GetFullTypeName));
+                    return $"{tname.Name}<{typeParams}>";
+                }
+                return tname.Name;
+            case TParameter tp:
+                return tp.Name;
+            case TList tl:
+                return $"List<{GetFullTypeName(tl.InnerType)}>";
+            case TFun tfun:
+                var paramTypes = string.Join(", ", tfun.ParameterTypes.Select(GetFullTypeName));
+                return $"Func<{paramTypes}, {GetFullTypeName(tfun.ReturnType)}>";
+            case TInt:
+                return "int";
+            case TBool:
+                return "bool";
+            case TString:
+                return "string";
+            case TVoid:
+                return "void";
+            case TError:
+                return "error";
+            default:
+                throw new NotImplementedException($"GetFullTypeName not implemented for type {a.GetType().Name}");
+        }
+    }
+
+    public bool IsValueType(Typ a)
+    {
+        return a is TInt or TBool;
+    }
+
+    public bool IsListTypeAndGetNested(Typ a, [NotNullWhen(true)] out Typ? nested)
+    {
+        nested = null;
+        if (a is TList tl) 
+            return (nested = tl.InnerType) is not null;
+        return false;
+    }
+
+    public bool EqualityAny(Typ a, params scoped Span<Typ> b)
+    {
+        foreach (var typ in b)
+        {
+            if (Equality(a, typ))
+                return true;
+        }
+        return false;
+    }
+
+    public bool EqualityAny(Typ a, params IEnumerable<Typ> b)
+    {
+        foreach (var typ in b)
+        {
+            if (Equality(a, typ))
+                return true;
+        }
+        return false;
+    }
+
+    public IEnumerable<T> GetMembers<T>(Typ a) where T : Member
+    {
+        if (!_types.TryGetValue(GetInternalTypeName(a), out var info))
+            return [];
+        
+        return info.Members.Values.OfType<T>();
+    }
+
+    public IEnumerable<TypeInfo> GetTypes() => _types.Values;
+
+    public IEnumerable<(TName, TypeInfo)> GetDeclaredTypesAndNames()
+    {
+        return _types.Values.Where(t => t.Type is TName).Select(t => ((TName)t.Type, t));
+    }
+
+    public IEnumerable<TypeInfo> GetDeclaredTypes()
+    {
+        return _types.Values.Where(t => t.Type is TName);
+    }
+
+    public TypeInfo GetType(Typ a) => _types[GetInternalTypeName(a)];
+
+    public bool TryGetType(Typ a, [NotNullWhen(true)] out TypeInfo? info)
+    {
+        return _types.TryGetValue(GetInternalTypeName(a), out info);
+    }
+
+    public Typ SubstituteTypeParameters(Typ typ, Dictionary<string, Typ> substitution)
+    {
+        return typ switch
+        {
+            TName tname => substitution.TryGetValue(tname.Name, out var subst) ? subst : tname,
+            TParameter tp => substitution.TryGetValue(tp.Name, out var subst) ? subst : tp,
+            TList tl => Typ.List(tl.Location, SubstituteTypeParameters(tl.InnerType, substitution)),
+            TFun tfun => Typ.Fun(
+                SubstituteTypeParameters(tfun.ReturnType, substitution),
+                [.. tfun.ParameterTypes.Select(pt => SubstituteTypeParameters(pt, substitution))],
+                tfun.Location),
+            _ => typ // TInt, TBool, TString, TVoid, TError, BadTyp, TVar
+        };
+    }
+
+    public Typ SubstituteTypeParametersFromContext(Typ typ)
+    {
+        return typ switch
+        {
+            TName tname when TypeParameterExistsInScope(tname) => Typ.Parameter(tname, tname.Location),
+            TParameter tp when TypeParameterExistsInScope(tp.Name) => Typ.Parameter(tp.Name, tp.Location),
+            TList tl => Typ.List(tl.Location, SubstituteTypeParametersFromContext(tl.InnerType)),
+            TFun tfun => Typ.Fun(
+                SubstituteTypeParametersFromContext(tfun.ReturnType),
+                [.. tfun.ParameterTypes.Select(SubstituteTypeParametersFromContext)],
+                tfun.Location),
+            _ => typ // TInt, TBool, TString, TVoid, TError, Bad
+        };
+    }
+
+    public sealed class TypeContextScopeToken : IDisposable
+    {
+        private readonly TypeContext _context;
+        private bool _disposed = false;
+        private readonly bool _shouldActive;
+
+        internal TypeContextScopeToken(TypeContext context, bool activate)
+        {
+            _context = context;
+            _shouldActive = activate;
+        }
+
+        public void Dispose()
+        {
+            if (!_disposed && _shouldActive)
+            {
+                _context.PopTypeParameters();
+                _disposed = true;
+            }
+        }
+    }
+}
