@@ -241,7 +241,10 @@ public class Emitter
 
         var thisState = new FunctionBodyState(func);
         _bodyStateStack.Push(thisState);
+        
+        _cilTypeManager.PushGenericParameters(func.TypeParameters, funcDefintion);
         EmitBlockStatement(ilProcessor, body);
+        _cilTypeManager.PopGenericParameters(func.TypeParameters, funcDefintion);
 
         foreach (var (instrIdx, label) in thisState.AwaitingLabels)
         {
@@ -688,9 +691,9 @@ public class Emitter
             EmitLoadAccess(processor, call.Target);
             foreach (var arg in call.Arguments) EmitExpression(processor, arg);
 
+            //Get Func<...>.Invoke() method reference for correct number of arguments 
             var invoke = _cilTypeManager.GetSpecializedMethod(call.Target.Type, "Invoke", call.Arguments.Length);
             processor.Emit(OpCodes.Callvirt, invoke);
-            //we sort of have to use the Func<...> class (for now)
             return;
         }
 
@@ -1006,15 +1009,17 @@ public class Emitter
             var genericParam = new GenericParameter(typeParam.Name, funcDefintion);
             funcDefintion.GenericParameters.Add(genericParam);
         }
+        _cilTypeManager.PushGenericParameters(func.TypeParameters, funcDefintion);
         //incase of generic method, we cannot assign the return type first.
-        funcDefintion.ReturnType = _cilTypeManager.GetType(func.ReturnType, funcDefintion);
+        funcDefintion.ReturnType = _cilTypeManager.GetType(func.ReturnType);
 
         foreach (var @param in func.Parameters)
         {
-            var paramType = _cilTypeManager.GetType(@param.Type, funcDefintion);
+            var paramType = _cilTypeManager.GetType(@param.Type);
             var paramDef = new ParameterDefinition(@param.Name, ParameterAttributes.None, paramType);
             funcDefintion.Parameters.Add(paramDef);
         }
+        _cilTypeManager.PopGenericParameters(func.TypeParameters, funcDefintion);
         _funcs[func] = funcDefintion;
         _program.Methods.Add(funcDefintion);
     }
@@ -1034,19 +1039,23 @@ public class Emitter
         bp.Emit(OpCodes.Call, _objectCtor);
         bp.Emit(OpCodes.Ret);
         ctor.Body.OptimizeMacros();
-
+        
         const FieldAttributes FIELD_ATTRIBUTES = FieldAttributes.Public;
         var memberFields = new Dictionary<string, FieldReference>();
+
+        _cilTypeManager.PushGenericParameters(info.TypeParameters, typeDef);
         foreach (var (_, member) in info.Members)
         {
             //TODO: Revisit when member functions can be declared on the type declaration
             if (member is not MemberField f) continue;
-            var memberType = _cilTypeManager.GetType(member.Type, owner: typeDef);
+            var memberType = _cilTypeManager.GetType(member.Type);
             var fieldDef = new FieldDefinition(f.Name, FIELD_ATTRIBUTES, memberType);
             memberFields[member.Name] = fieldDef;
             typeDef.Fields.Add(fieldDef);
         }
+        _cilTypeManager.PopGenericParameters(info.TypeParameters, typeDef);
         _typeInfoOf[name] = new WLTypeInformation(name, typeDef, ctor, memberFields);
+
         if (_debug)
         {
             Console.WriteLine($"-- TYPE '{name}<{string.Join(",", typeDef.GenericParameters)}>'");

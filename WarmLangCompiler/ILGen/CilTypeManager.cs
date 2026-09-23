@@ -14,6 +14,7 @@ public sealed class CilTypeManager
     private readonly Dictionary<CachedSignature, MethodReference> methodCache;
     private readonly Dictionary<int, TypeReference> funcTypeCache;
     private readonly Dictionary<int, TypeReference> actionTypecache;
+    private readonly Dictionary<TParameter, GenericParameter> typeParameters;
     private readonly AssemblyDefinition assemblyDef;
     private readonly ErrorWarrningBag _diag;
     private readonly AssemblyDefinition mscorlib;
@@ -31,6 +32,7 @@ public sealed class CilTypeManager
         ListHelper = new(this);
         funcTypeCache = [];
         actionTypecache = [];
+        typeParameters = [];
         assemblyDef = programAssembly;
         this.ctx = ctx;
         _diag = diag;
@@ -41,75 +43,59 @@ public sealed class CilTypeManager
 
     public TypeDefinition GetTypeDefinition(Typ type) => GetType(type).Resolve();
 
-    //TODO: second parameter should be some interface - that is either a straight up Typ or a Function
-    public static class TypeParameterProvider
+    public void PushGenericParameter(TParameter param, GenericParameter cilParam) 
+    { 
+        if (typeParameters.ContainsKey(param))
+            throw new Exception($"Compiler bug - {nameof(CilTypeManager)}.{nameof(PushGenericParameter)} - type parameter {param} already exists in typeParameters");
+        typeParameters.Add(param, cilParam); 
+    }
+
+    public void PushGenericParameters(ICollection<TParameter>? tps, IGenericParameterProvider provider)
     {
-        public static IGenericParameterProvider OfType(CilTypeManager manager, Typ type)
+        if (tps is null) return;
+        if (tps.Count != provider.GenericParameters.Count)
+            throw new Exception($"Compiler bug - {nameof(CilTypeManager)}.{nameof(PushGenericParameters)} - type parameter count mismatch ...");
+
+        foreach (var (param, cilParam) in tps.Zip(provider.GenericParameters))
+            PushGenericParameter(param, cilParam);
+    }
+
+    public void PopGenericParameters(ICollection<TParameter>? tps, IGenericParameterProvider _)
+    {
+        if (tps is null) return;
+        foreach (var t in tps)
         {
-            var typeDef = manager.GetType(type);
-            if (typeDef is not IGenericParameterProvider)
-                throw new Exception($"Compiler bug - {nameof(CilTypeManager)}.{nameof(TypeParameterProvider)}.{nameof(OfType)} - {type} is not a generic parameter provider");
-            return typeDef;
+            if (!typeParameters.Remove(t))
+                throw new Exception($"Compiler bug - {nameof(CilTypeManager)}.{nameof(PopGenericParameters)} - type parameter {t} does not exist");
         }
     }
 
-    public TypeReference GetType(Typ type, Typ? owner)
-    {
-        return GetType(type, owner is null ? null : TypeParameterProvider.OfType(this, owner));
-    }
-    public TypeReference GetType(Typ type, IGenericParameterProvider? owner = null)
+    public TypeReference GetType(Typ type)
     {
         if (toCILType.TryGetValue(type, out var typeRef)) return typeRef;
 
         switch (type)
         {
             case TName n:
-                throw new Exception($"Compiler bug - '{n}' should have been added to toCILType before this point");
+                throw new Exception($"Compiler bug - {nameof(TName)}('{n}') should have been added to toCILType before this point");
             case TApp tapp:
                 {
                     var genericBase = GetType(tapp.Type);
-                    var typeArgs = tapp.TypeArguments.Select(arg => GetType(arg, owner: tapp.Type)).ToArray();
+                    var typeArgs = tapp.TypeArguments.Select(GetType).ToArray();
                     var genericInstance = genericBase.MakeGenericInstanceType(typeArgs);
                     return toCILType[type] = genericInstance;
                 }
             case TParameter p:
                 {
-                    if (owner is null)
-                        throw new Exception($"Compiler bug - cannot get type parameter {p} without owner type");
-                    if (owner.GenericParameters.FirstOrDefault(gp => gp.Name == p.Name) is not GenericParameter gp)
-                        throw new Exception($"Compiler bug - cannot find type parameter {p} in owner {owner}");
+                    if (!typeParameters.TryGetValue(p, out var gp))
+                        throw new Exception($"Compiler bug - cannot find type parameter {p} in typeParameters");
                     return gp;
                 }
             case TFun f:
-                return GetCilFuncType(f, owner);
+                return GetCilFuncType(f);
             default:
                 throw new NotImplementedException($"{nameof(CilTypeManager)}.{nameof(GetType)} - compiler bug know what to do with {type}");
         }
-
-
-        // var typeInfo = ctx.GetType(type);
-        // switch (typeInfo)
-        // {
-        //     default:
-        //         //May happen that an inferred type wasn't in toCILTYPE - let's see if it is there now
-        //         // or then just add it
-        //         if (!toCILType.TryGetValue(typeInfo.Type, out typeRef))
-        //             throw new NotImplementedException($"{nameof(GetType)} - compiler bug know what to do with {type}");
-        //         return toCILType[type] = typeRef;
-        //     // case GenericTypeInfo gt:
-        //     //     var genericBase = GetType(gt.SpecializedFrom);
-        //     //     var typeParameters = gt.TypeArguments.Select(GetType).ToArray();
-        //     //     var genericInstance = genericBase.MakeGenericInstanceType(typeParameters);
-        //     //     return toCILType[type] = genericInstance;
-
-        //     // case PlaceHolderInformation:
-        //     //     //the binder never hit this placeholder with a union... so failback to mscorlib.Object
-        //     //     return toCILType[EmitterTypeSymbolHelpers.CILBaseTypeSymbol];
-
-        //     // case FunctionTypeInfo f:
-        //     //     var baseFuncType = GetCilFuncType(type, f); ;
-        //     //     return toCILType[type] = baseFuncType;
-        // }
     }
 
     public FieldReference GetSpecializedField(TypeInfo infoBase, Typ appliedType, FieldReference fieldReference)
@@ -188,7 +174,7 @@ public sealed class CilTypeManager
         return ctx.TryGetType(type, out result);
     }
 
-    private TypeReference GetCilFuncType(TFun type, IGenericParameterProvider? owner = null)
+    private TypeReference GetCilFuncType(TFun type)
     {
         IEnumerable<Typ>? cilFuncTypeGenericArgs = type.ParameterTypes;
         var isAction = ctx.Equality(type.ReturnType, Typ.WithNoLocation.Void);
@@ -227,7 +213,7 @@ public sealed class CilTypeManager
         }
 
         if (cilFuncTypeGenericArgs is not null)
-            res = res.MakeGenericInstanceType([.. cilFuncTypeGenericArgs.Select(t => GetType(t, owner))]);
+            res = res.MakeGenericInstanceType([.. cilFuncTypeGenericArgs.Select(GetType)]);
  
         return res;
     }

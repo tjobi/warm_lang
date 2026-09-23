@@ -14,7 +14,11 @@ public sealed class TFun : Typ
 
     public override string ToString()
     {
-        var paramTypes = string.Join(", ", ParameterTypes.Select(t => t.ToString()));
-        return $"({paramTypes}) -> {ReturnType}";
+        if (ParameterTypes.Count > 0)
+        {
+            var paramTypes = string.Join(", ", ParameterTypes.Select(t => t.ToString()));
+            return $"Func<{paramTypes}, {ReturnType}>";
+        }
+        return $"Func<{ReturnType}>";
     }
 }

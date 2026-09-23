@@ -718,20 +718,19 @@ public sealed class TypeChecker
             }
             var tparams = function.TypeParams;
             using var scopeToken = _context.PushTypeParameters(tparams);
-            foreach (var (typ, name) in function.Params)
-            {
-                _context.CheckType(typ);
-            }
-            var tparamsType = tparams?.ToImmutableArray();
-            // var retType = function.ReturnType ?? Typ.WithNoLocation.Void;
-            // var paramTypes = function.Params.Select(p => p.type).ToImmutableArray();
+
             var retType = _context.SubstituteTypeParametersFromContext(function.ReturnType ?? Typ.WithNoLocation.Void);
-            var paramTypes = function.Params.Select(p => _context.SubstituteTypeParametersFromContext(p.type));
-            foreach (var t in paramTypes.Append(retType)) _context.CheckType(t);
+            _context.CheckType(retType);
+            var paramTypes = function.Params.Select(p => _context.SubstituteTypeParametersFromContext(p.type)).ToImmutableArray();
+            foreach (var t in paramTypes) 
+                _context.CheckType(t);
 
             var ftype = Typ.Fun(retType, paramTypes, decl.Location);
-            var paramss = function.Params.Zip(paramTypes).Select((p,i) => new Parameter(p.First.name, p.Second, i)).ToImmutableArray();
-            var func = new Function(function.NameToken, tparamsType, paramss, ftype, retType);
+            var paramss = function.Params
+                          .Zip(paramTypes)
+                          .Select((p,i) => new Parameter(p.First.name, p.Second, i))
+                          .ToImmutableArray();
+            var func = new Function(function.NameToken, [.. tparams], paramss, ftype, retType);
             _functions[fname] = func;
             _bodyOf[fname] = function.Body;
             _context.PopTypeParameters(scopeToken);
@@ -1139,13 +1138,19 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
     {
         return typ switch
         {
-            TName tname when TypeParameterExistsInScope(tname) => Typ.Parameter(tname, tname.Location),
+            TName tname when TypeParameterExistsInScope(tname.Name) => Typ.Parameter(tname, tname.Location),
             TParameter tp when TypeParameterExistsInScope(tp.Name) => Typ.Parameter(tp.Name, tp.Location),
             TList tl => Typ.List(tl.Location, SubstituteTypeParametersFromContext(tl.InnerType)),
             TFun tfun => Typ.Fun(
                 SubstituteTypeParametersFromContext(tfun.ReturnType),
                 [.. tfun.ParameterTypes.Select(SubstituteTypeParametersFromContext)],
-                tfun.Location),
+                tfun.Location
+            ),
+            TApp app => Typ.App(
+                SubstituteTypeParametersFromContext(app.Type),
+                [.. app.TypeArguments.Select(SubstituteTypeParametersFromContext)],
+                app.Location
+            ),
             _ => typ // TInt, TBool, TString, TVoid, TError, Bad
         };
     }
