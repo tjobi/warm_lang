@@ -75,6 +75,11 @@ internal static class BinderErrorWarnings
         bag.Report(message, true, location);
     }
 
+    internal static void ReportMemberAlreadyExists(this ErrorWarrningBag bag, Member name)
+    {
+        bag.Report($"Member '{name}' already defined", true, name.Location);
+    }
+
     internal static void ReportNameIsNotAFunction(this ErrorWarrningBag bag, TextLocation location, string name, Typ type)
     {
         var message = $"The name '{name}' of type '{type}' cannot be called";

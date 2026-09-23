@@ -759,11 +759,13 @@ public class Emitter
                     EmitBuiltinTypeMember(processor, access.Type, mba.Member);
                     return;
                 }
+                if (mba.Member is MemberFunc mf)
+                    throw new NotImplementedException("Emitter doesn't support method access yet!");
                 if (!_typeCtx.TryGetType(access.Type, out var typeInfo))
                     throw new Exception($"Compiler bug, assumption broken - {access.Type} has no type information from binder");
                 if (!_typeInfoOf[typeInfo.Type].Fields.TryGetValue(mba.Member, out var fieldReference))
                     throw new Exception($"{nameof(Emitter)} - Something went wrong, could not find field definition for '{access.Type}.{mba.Member}'");
-             
+                
                 //Work-around since CLR needs to know the type of the field, we might have a generic type in these cases
                 //  we must specialise which type is returned from the ldfld instruction
                 fieldReference = _cilTypeManager.GetSpecializedField(typeInfo, access.Type, fieldReference);
