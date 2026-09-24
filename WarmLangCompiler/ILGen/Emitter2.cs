@@ -431,14 +431,14 @@ public class Emitter
             case TypedLambdaExpression lExpr:
                 throw new Exception($"{nameof(Emitter)}.{nameof(EmitExpression)} - should not have reached a lambda expression '{lExpr}' since it should've been lifted to a function declaration");
             case TypedFuncTypeApplication appli:
-                EmitBoundTypeApplication(processor, appli);
+                EmitTypeApplication(processor, appli);
                 break;
             default:
                 throw new NotImplementedException($"{nameof(Emitter)} doesn't know '{expr} yet'");
         }
     }
 
-    private void EmitBoundTypeApplication(ILProcessor processor, TypedFuncTypeApplication appli)
+    private void EmitTypeApplication(ILProcessor processor, TypedFuncTypeApplication appli)
     {
         throw new NotImplementedException("TODO: Type applications in emitter");
     }
@@ -679,13 +679,14 @@ public class Emitter
 
     private void EmitCallExpression(ILProcessor processor, TypedCallExpression call)
     {
-        var functionSymbol = call.Target switch
-        {
-            TypedFuncAccess bfa => bfa.Func,
-            TypedMemberAccess { Member: MemberFunc mfs } => mfs.Function,
-            TypedExprAccess { Expression: TypedFuncTypeApplication app } => app.Specialized,
-            _ => null,
-        };
+        // var functionSymbol = call.Target switch
+        // {
+        //     TypedFuncAccess bfa => bfa.Func,
+        //     TypedMemberAccess { Member: MemberFunc mfs } => mfs.Function,
+        //     TypedExprAccess { Expression: TypedFuncTypeApplication app } => app.Specialized,
+        //     _ => null,
+        // };
+        var functionSymbol = call.Function;
         if (functionSymbol is null) //anynomous function call
         {
             EmitLoadAccess(processor, call.Target);

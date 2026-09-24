@@ -10,7 +10,7 @@ public class Function : Variable
     public Function(LocatableName name,
                     ImmutableArray<TParameter>? typeParameters,
                     ImmutableArray<Parameter> parameters,
-                    Typ type, Typ returnType,
+                    TFun type, Typ returnType,
                     Typ? ownerType = null,
                     bool isGlobal = true)
     : base(name, type)
@@ -30,6 +30,8 @@ public class Function : Variable
 
     [MemberNotNullWhen(true, nameof(OwnerType))]
     public bool IsMemberFunc => OwnerType is not null;
+    public new TFun Type => (TFun)base.Type;
+    public bool HasTypeParameters => TypeParameters.Length > 0;
 
     public override string ToString()
     {
@@ -64,11 +66,11 @@ public class Function : Variable
         public static Function CreateMain(string name = "wl_main")
          => new(
                 new LocatableName(name, BUILT_IN_LOCATION), [], [],
-                Typ.Void(BUILT_IN_LOCATION),
+                Typ.Fun(Typ.Void(BUILT_IN_LOCATION), [], BUILT_IN_LOCATION),
                 Typ.Void(BUILT_IN_LOCATION)
             );
 
-        public static Function CreateLambda(TextLocation location, ImmutableArray<Parameter> parameters, Typ funcType, Typ returnType)
+        public static Function CreateLambda(TextLocation location, ImmutableArray<Parameter> parameters, TFun funcType, Typ returnType)
         {
             var name = new LocatableName($"__#$lambda{lambdaID++}", location);
             return new Function(
@@ -85,7 +87,7 @@ public class Function : Variable
             LocatableName nameToken,
             ImmutableArray<TParameter> typeParameters,
             ImmutableArray<Parameter> parameters,
-            Typ funcType, Typ returnType)
+            TFun funcType, Typ returnType)
         => new(nameToken, typeParameters, parameters, funcType, returnType, isGlobal: false);
         public static Function CreateBuiltinFunction(string name, Typ returnType, params Span<Parameter> parameters)
         {

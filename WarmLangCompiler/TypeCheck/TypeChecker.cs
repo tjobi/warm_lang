@@ -363,7 +363,7 @@ public sealed class TypeChecker
         return new TypedAccessExpression(ae, access);
     }
 
-    private TypedAccess TypeCheckAccess(Access access)
+    private TypedAccess TypeCheckAccess(Access access, bool expectCallable = false)
     {
         switch(access)
         {
@@ -406,6 +406,10 @@ public sealed class TypeChecker
                     {
                         _diag.ReportTypeHasNoSuchMember(targetType, member.MemberToken);
                         return new TypedInvalidAccess();
+                    }
+                    if (memberInfo is MemberFunc f && !expectCallable)
+                    {
+                        _diag.ReportFeatureNotImplemented(access.Location, "method access without immediate call");   
                     }
                     if (typeInfo.TypeParameters is {} ts && targetType is TApp tapp)
                     {
@@ -457,7 +461,7 @@ public sealed class TypeChecker
             return new TypedErrorExpression(ce);
 
         if (f is { OwnerType: {} owner})
-            return TypeCheckMethodCall(ce, acc, f, owner);
+            return TypeCheckMethodCall(ce, acc, f, ftype, owner);
 
         var argsCount = ftype.ParameterTypes.Count;
         if (argsCount != ce.Arguments.Count)
@@ -477,17 +481,69 @@ public sealed class TypeChecker
             }
         }
 
-        return new TypedCallExpression(ce, acc, typedArgs, ftype.ReturnType, []);
+        return new TypedCallExpression(ce, acc, f, typedArgs, ftype.ReturnType);
     }
 
-    private TypedExpression TypeCheckMethodCall(CallExpression ce, TypedAccess acc, Function f, Typ owner)
+    private TypedExpression TypeCheckMethodCall(CallExpression ce, TypedAccess acc, Function f, TFun ftype, Typ owner)
     {
-        throw new NotImplementedException();
+        var argsCount = ftype.ParameterTypes.Count;
+        if (argsCount != ce.Arguments.Count + 1)
+        {
+            _diag.ReportFunctionCallMismatchArguments(ce.Location, argsCount - 1, ce.Arguments.Count, name: f.Name);
+            return new TypedErrorExpression(ce);
+        }
+
+        var obj = acc switch
+        {
+          TypedMemberAccess { Target: var t} => t,
+          _ => null  
+        };
+
+        if (obj is null)
+        {
+            throw new NotImplementedException($"Method call on non-member access is not implemented yet - {acc.GetType().Name}");
+        }
+
+        if (f.HasTypeParameters)
+        {
+            var tps = f.TypeParameters;
+            List<Typ> typeArgs = [];
+            if (obj.Type is TApp tapp)
+            {
+                // This is unnecessary for now, might be useful later ... 
+                // var subs = tps.Zip(tapp.TypeArguments, (tp, targ) => (tp.Name, targ)).ToDictionary();
+                // ftype = (TFun)_context.SubstituteTypeParameters(ftype, subs);
+                typeArgs.AddRange(tapp.TypeArguments);
+                var remainingTypeParams = tps.Skip(typeArgs.Count);
+                if (remainingTypeParams.Any())
+                {
+                    _diag.ReportFeatureNotImplemented(ce.Location, "generic method call on function that takes additional type parameters - TODO");
+                }
+            }
+            else
+            {
+                // remainingTypeParams = tps;
+                _diag.ReportFeatureNotImplemented(ce.Location, "method call on generic type without type arguments");
+            }
+            var parameters = ftype.ParameterTypes
+                                  .Zip(f.Parameters, (t, p) => new Parameter(p.Name, t, p.Position, p.Location))
+                                  .ToImmutableArray();
+            var applied = new FunctionTypeApp(f, typeArgs, 
+                                              parameters, ftype, 
+                                              ftype.ReturnType, acc.Location); 
+            acc = new TypedExprAccess(new TypedFuncTypeApplication(ce, acc, applied));
+            f = applied;
+        }
+
+        //We'll make the first argument be 'owner' which sits in 'acc'
+        var typedArgs = ce.Arguments.Zip(ftype.ParameterTypes.Skip(1), CheckExpression);
+        var synthAccess = new TypedAccessExpression(ce, obj);
+        return new TypedCallExpression(ce, acc, f, [synthAccess, .. typedArgs], ftype.ReturnType);
     }
 
     private (TypedAccess Acc, TFun? FuncType, Function? Func) TypeCheckAccessCallable(Access called)
     {
-        var acc = TypeCheckAccess(called);
+        var acc = TypeCheckAccess(called, expectCallable: true);
         if (acc is TypedInvalidAccess) return (acc, null, null);
 
         if (acc.Type is not TFun ftype)
@@ -1167,6 +1223,10 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
                 SubstituteTypeParameters(tfun.ReturnType, substitution),
                 [.. tfun.ParameterTypes.Select(pt => SubstituteTypeParameters(pt, substitution))],
                 tfun.Location),
+            TApp app => Typ.App(
+                SubstituteTypeParameters(app.Type, substitution),
+                [.. app.TypeArguments.Select(ta => SubstituteTypeParameters(ta, substitution))],
+                app.Location),
             _ => typ // TInt, TBool, TString, TVoid, TError, BadTyp, TVar
         };
     }

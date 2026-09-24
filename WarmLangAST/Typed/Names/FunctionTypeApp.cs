@@ -19,7 +19,7 @@ public sealed class FunctionTypeApp : Function
     }
     public FunctionTypeApp(Function func,
                                      List<Typ> typeArguments, ImmutableArray<Parameter> parameters,
-                                     Typ funcType, Typ returnType,
+                                     TFun funcType, Typ returnType,
                                      TextLocation location)
     : base(FuncName(func, typeArguments, location), func.TypeParameters,
            parameters, funcType, returnType)
