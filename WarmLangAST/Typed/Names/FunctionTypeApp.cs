@@ -18,11 +18,11 @@ public sealed class FunctionTypeApp : Function
         return new LocatableName(sb.ToString(), location);
     }
     public FunctionTypeApp(Function func,
-                                     List<Typ> typeArguments, ImmutableArray<Parameter> parameters,
-                                     TFun funcType, Typ returnType,
-                                     TextLocation location)
+                           List<Typ> typeArguments, ImmutableArray<Parameter> parameters,
+                           TFun funcType,
+                           TextLocation location)
     : base(FuncName(func, typeArguments, location), func.TypeParameters,
-           parameters, funcType, returnType)
+           parameters, funcType, ownerType: func.OwnerType, isGlobal: func.IsGlobal)
     {
         TypeArguments = typeArguments;
         SpecializedFrom = func;

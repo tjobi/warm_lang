@@ -1,4 +1,3 @@
-using WarmLangAST.Typed;
 using System.Collections.Immutable;
 using WarmLangAST.Typs;
 using static WarmLangAST.Typs.Typ.WithNoLocation;
@@ -7,12 +6,13 @@ public static class EmitterTypeSymbolHelpers
 {
     private static readonly Typ _cilBaseType = Name("object");
     private static readonly Typ _closureType = Name("wl-closure");
+    public static readonly Typ CILListBase = List(TypParameter("T"));
     private static readonly ImmutableDictionary<Typ, string> _toCIL = new (Typ, string)[]
     {
         (Int, "System.Int32"),       (Bool, "System.Boolean"), 
         (TypString, "System.String"),   (TypVoid, "System.Void"), 
         (_cilBaseType, "System.Object"),        (_closureType, "System.ValueType"),
-        (List(TypParameter("T")), "System.Collections.Generic.List`1")
+        (CILListBase, "System.Collections.Generic.List`1")
     }.ToImmutableDictionary(tuple => tuple.Item1, tuple => tuple.Item2);
     private static readonly ImmutableDictionary<string,Typ> _fromCIL = _toCIL.ToImmutableDictionary(entry => entry.Value, entry => entry.Key);
 

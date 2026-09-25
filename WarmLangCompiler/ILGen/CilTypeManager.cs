@@ -78,6 +78,11 @@ public sealed class CilTypeManager
         {
             case TName n:
                 throw new Exception($"Compiler bug - {nameof(TName)}('{n}') should have been added to toCILType before this point");
+            case TList l: 
+                var innerType = GetType(l.InnerType);
+                var listType = GetType(EmitterTypeSymbolHelpers.CILListBase);
+                listType = listType.MakeGenericInstanceType(innerType);
+                return toCILType[type] = listType;
             case TApp tapp:
                 {
                     var genericBase = GetType(tapp.Type);

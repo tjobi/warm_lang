@@ -20,7 +20,7 @@ public sealed class TypeChecker
     private readonly ErrorWarrningBag _diag;
 
     private readonly Dictionary<string, Function> _functions = [];
-    private readonly Dictionary<string, BlockStatement> _bodyOf = [];
+    private readonly Dictionary<Function, BlockStatement> _bodyOf = [];
     private readonly Dictionary<Function, TypedBlockStatement> _typedBodyOf = [];
     private readonly Stack<Function> _functionStack = [];
 
@@ -49,9 +49,8 @@ public sealed class TypeChecker
         var globals = CheckGlobalVariableDeclarations(program.GetChildrenOf<TopLevelVarDeclaration>());
         var (main, scriptMain) = CheckMainFunction(program);
 
-        foreach (var (fname, body) in _bodyOf)
+        foreach (var (function, body) in _bodyOf)
         {
-            var function = _functions[fname];
             using var scopeToken = _context.PushTypeParameters(function.TypeParameters);
             var locals = PushVarScope();
             TypedBlockStatement typedBody;
@@ -124,7 +123,7 @@ public sealed class TypeChecker
             var end = stmnts.Last();
             var body = new BlockStatement(start, stmnts, end);
             _functions[scriptMain.Name] = scriptMain;
-            _bodyOf[scriptMain.Name] = body;
+            _bodyOf[scriptMain] = body;
         }
         return (main, scriptMain);
     }
@@ -312,16 +311,28 @@ public sealed class TypeChecker
 
     private TypedExpression TypeCheckListLiteral(ListInitExpression le)
     {
+        ImmutableArray<TypedExpression> elements;
+        Typ listType;
         if (le.IsEmptyList)
         {
-            _diag.ReportFeatureNotImplemented(le.Location, "empty list literals - and type inference");
-            return new TypedErrorExpression(le);
+            if (le.ElementType is null)
+            {
+                _diag.ReportFeatureNotImplemented(le.Location, "empty list literals - and type inference");
+                return new TypedErrorExpression(le);
+            }
+            listType = Typ.List(le.ElementType.Location, le.ElementType);
+            elements = [];
         }
-
-        var boundFirst = TypeCheckExpression(le.Elements[0]);
-        var innerType = boundFirst.Type;
-        ImmutableArray<TypedExpression> elements = [boundFirst, .. le.Elements.Select(e => CheckExpression(e, innerType))];
-        return new TypedListExpression(le, innerType, elements);
+        else
+        {
+            var boundFirst = TypeCheckExpression(le.Elements[0]);
+            var innerType = boundFirst.Type;
+            elements = [boundFirst, .. le.Elements.Select(e => CheckExpression(e, innerType))];
+            listType = Typ.List(le.Location, innerType);
+        }
+        _context.CheckType(listType);
+        listType = _context.SubstituteTypeParametersFromContext(listType);
+        return new TypedListExpression(le, listType, elements);
     }
 
     private TypedExpression TypeCheckBinary(BinaryExpression be)
@@ -402,7 +413,7 @@ public sealed class TypeChecker
                         _diag.ReportTypeNotFound(_context.GetFullTypeName(targetType), member.MemberToken.Location);
                         return new TypedInvalidAccess();
                     }
-                    if (!typeInfo.TryGetMember(member.MemberToken, out var memberInfo))
+                    if (!_context.TryGetMember(targetType, member.MemberToken, out var memberInfo))
                     {
                         _diag.ReportTypeHasNoSuchMember(targetType, member.MemberToken);
                         return new TypedInvalidAccess();
@@ -496,43 +507,17 @@ public sealed class TypeChecker
         var obj = acc switch
         {
           TypedMemberAccess { Target: var t} => t,
-          _ => null  
+          _ => 
+            throw new NotImplementedException($"Method call on non-member access is not implemented yet - {acc.GetType().Name}")
         };
-
-        if (obj is null)
-        {
-            throw new NotImplementedException($"Method call on non-member access is not implemented yet - {acc.GetType().Name}");
-        }
 
         if (f.HasTypeParameters)
         {
             var tps = f.TypeParameters;
-            List<Typ> typeArgs = [];
-            if (obj.Type is TApp tapp)
-            {
-                // This is unnecessary for now, might be useful later ... 
-                // var subs = tps.Zip(tapp.TypeArguments, (tp, targ) => (tp.Name, targ)).ToDictionary();
-                // ftype = (TFun)_context.SubstituteTypeParameters(ftype, subs);
-                typeArgs.AddRange(tapp.TypeArguments);
-                var remainingTypeParams = tps.Skip(typeArgs.Count);
-                if (remainingTypeParams.Any())
-                {
-                    _diag.ReportFeatureNotImplemented(ce.Location, "generic method call on function that takes additional type parameters - TODO");
-                }
-            }
-            else
-            {
-                // remainingTypeParams = tps;
-                _diag.ReportFeatureNotImplemented(ce.Location, "method call on generic type without type arguments");
-            }
-            var parameters = ftype.ParameterTypes
-                                  .Zip(f.Parameters, (t, p) => new Parameter(p.Name, t, p.Position, p.Location))
-                                  .ToImmutableArray();
-            var applied = new FunctionTypeApp(f, typeArgs, 
-                                              parameters, ftype, 
-                                              ftype.ReturnType, acc.Location); 
-            acc = new TypedExprAccess(new TypedFuncTypeApplication(ce, acc, applied));
-            f = applied;
+            var remainingTypeParams = obj.Type is not TApp tapp ? tps : tps.Skip(tapp.TypeArguments.Count);
+            
+            if (remainingTypeParams.Any())
+                _diag.ReportFeatureNotImplemented(ce.Location, "generic method call on function that takes additional type parameters - TODO");
         }
 
         //We'll make the first argument be 'owner' which sits in 'acc'
@@ -738,7 +723,7 @@ public sealed class TypeChecker
             var tparamsNames = typeInfo.TypeParameters?.Select(tp => tp.Name).ToHashSet();
             foreach(var member in decl.Members)
             {
-                var mfv = _context.GetFreeTypeVariables(member.Type);
+                var mfv = _context.GetFreeTypeParameters(member.Type);
                 if(tparamsNames is not null && !mfv.IsSubsetOf(tparamsNames))
                 {
                     var freeVars = mfv.Except(tparamsNames);
@@ -778,7 +763,7 @@ public sealed class TypeChecker
             if (owner is not null)
             {
                 tparams = _context
-                          .GetFreeTypeVariables(owner)
+                          .GetFreeTypeParameters(owner)
                           .Select(t => Typ.Parameter(t, owner.Location))
                           .Concat(tparams ?? [])
                           .ToList();
@@ -800,35 +785,22 @@ public sealed class TypeChecker
                           .Zip(paramTypes)
                           .Select((p,i) => new Parameter(p.First.name, p.Second, i))
                           .ToImmutableArray();
-            var func = new Function(function.NameToken, [.. tparams], paramss, ftype, retType, ownerType: owner);
-            _functions[fname] = func;
-            _bodyOf[fname] = function.Body;
+            var func = new Function(function.NameToken, [.. tparams], paramss, ftype, ownerType: owner);
+            _bodyOf[func] = function.Body;
+            if (owner is null)
+                Globals[fname] = _functions[fname] = func;
+
             _context.PopTypeParameters(scopeToken);
-            Globals[fname] = func;
 
             if (owner is not null)
             {
                 if (paramTypes.FirstOrDefault() is not {} first)
-                {
                     _diag.ReportMemberFuncNoParameters(function.Location, fname, owner);
-                }
+                
                 else if (!_context.Equality(owner, first))
-                {
                     _diag.ReportMemberFuncFirstParameterMustMatchOwner(function.Location, fname, owner, first);
-                }
-
-                //TODO: This adds the member to the type BUT we really should check if the 'owner'
-                //      is specialised in some way. Because a method on MyType<int> should not be added to MyType<string> ... 
-                if (!_context.TryGetTypeInfo(owner, out var typeInfo))
-                {
-                    _diag.ReportTypeNotFound(_context.GetFullTypeName(owner), owner.Location);
-                    return;
-                }
-                var member = new MemberFunc(func);
-                if (!typeInfo.TryAddMember(member))
-                {
-                    _diag.ReportMemberAlreadyExists(member);
-                }
+                
+                _context.TryAddExtension(owner, new MemberFunc(func));
             }
         }
     }
@@ -869,6 +841,9 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
 {
     private readonly Dictionary<string, TypeInfo> _types = [];
     private readonly Stack<HashSet<string>> _typeParameterScope = new();
+
+    //internal type name -> extension name -> possible extensions
+    private readonly Dictionary<string, Dictionary<string, List<ExtensionMember>>> _extensionMembers = [];
 
     internal void CheckType(Typ typ)
     {
@@ -940,10 +915,11 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             var name = GetInternalTypeName(typ);
             if (_types.ContainsKey(name))
                 throw new Exception($"Built-in type '{name}' already exists in type context -- compiler bug!");
-            var typeParameters = GetFreeTypeVariables(typ)
+            var typeParameters = GetFreeTypeParameters(typ)
                                 .Select(t => Typ.Parameter(t, TextLocation.EmptyFile))
                                 .ToImmutableArray();
-            var info = _types[name] = new TypeInfo(typ, typeParameters);
+            var type = typeParameters.Length > 0 ? Typ.WithNoLocation.Name(name) : typ;
+            var info = _types[name] = new TypeInfo(type, typeParameters);
             foreach (var member in members)
                 if (!info.TryAddMember(member))
                     throw new Exception("Built-in member already exists in type context -- compiler bug!");
@@ -1021,7 +997,7 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             return TypeSchema.Mono(type);
     }
 
-    public HashSet<string> GetFreeTypeVariables(Typ t)
+    public HashSet<string> GetFreeTypeParameters(Typ t)
     {
         return t switch
         {
@@ -1029,9 +1005,9 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             TName { Name: var name } => Exists(name) ? [] : [name],
             TParameter tp when TypeParameterExistsInScope(tp.Name) => [],
             TParameter tp => [tp.Name],
-            TFun tf => [.. tf.ParameterTypes.SelectMany(GetFreeTypeVariables), .. GetFreeTypeVariables(tf.ReturnType)],
-            TList tl => GetFreeTypeVariables(tl.InnerType),
-            TApp app => [.. GetFreeTypeVariables(app.Type), .. app.TypeArguments.SelectMany(GetFreeTypeVariables)],
+            TFun tf => [.. tf.ParameterTypes.SelectMany(GetFreeTypeParameters), .. GetFreeTypeParameters(tf.ReturnType)],
+            TList tl => GetFreeTypeParameters(tl.InnerType),
+            TApp app => [.. GetFreeTypeParameters(app.Type), .. app.TypeArguments.SelectMany(GetFreeTypeParameters)],
             _ => throw new NotImplementedException($"GetFreeTypeVariables not implemented for type {t.GetType().Name}"),
         };
     }
@@ -1076,7 +1052,7 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         if (!_types.TryGetValue(GetInternalTypeName(a), out var info))
             return false;
 
-        if (!info.TryGetMember(name, out var member) || member is not MemberFunc method)
+        if (!TryGetMember(a, name, out var member) || member is not MemberFunc method)
             return false;
 
         f = method.Function;
@@ -1272,5 +1248,124 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
                 _disposed = true;
             }
         }
+    }
+
+    public sealed record ExtensionMember(Typ OwnerType, Member Member);
+
+
+    public bool TryGetMember(Typ typ, string memberName, [NotNullWhen(true)] out Member? member)
+    {
+        member = null;
+        if (!TryGetType(typ, out var info))
+            return false;
+        
+        //Try to lookup 'name' as declared member
+        if (info.TryGetMember(memberName, out member))
+            return true;
+
+        //Try to lookup 'name' as extension member
+        var typName = GetInternalTypeName(typ);
+        if (!_extensionMembers.TryGetValue(typName, out var membersByName)
+            || !membersByName.TryGetValue(memberName, out var extensions))
+            return false;
+        
+        //Look for exact copy
+        if (extensions.FirstOrDefault(e => Equality(e.OwnerType, typ)) is {} exact)
+        {
+            member = exact.Member;
+            return true;
+        }
+
+        //Look for a generic
+        foreach (var ext in extensions)
+        {
+            if (!TryMatch(ext.OwnerType, typ, out var subs))
+                continue;
+            
+            if (ext.Member is not MemberFunc mf)
+                throw new NotImplementedException($"Extension member '{ext.Member.Name}' is not a function - this is not implemented yet");
+
+            var memberType = (TFun) SubstituteTypeParameters(mf.Type, subs);
+            var func = mf.Function;
+            var @params = func.Parameters
+                              .Zip(memberType.ParameterTypes, (p, t) => new Parameter(p, t, p.Position));
+            var targs = func.TypeParameters
+                            .Where(tp => subs.ContainsKey(tp.Name))
+                            .Select(tp => subs[tp.Name]);
+
+            func = new FunctionTypeApp(func, [..targs], [.. @params], memberType, func.Location);
+            member = new MemberFunc(func, isBuiltin: mf.IsBuiltin);
+            
+            return true;
+            
+        }
+        return false;
+    }
+
+    private bool TryMatch(Typ pattern, Typ actual, out Dictionary<string, Typ> subs)
+    {
+        return TryMatch(pattern, actual, subs = []);
+    }
+
+    private bool TryMatch(
+        Typ pattern, Typ actual,
+        Dictionary<string, Typ> subs)
+    {
+        if (pattern is TParameter p)
+        {
+            if (subs.TryGetValue(p.Name, out var existing))
+                return Equality(existing, actual);
+
+            subs[p.Name] = actual;
+            return true;
+        }
+
+        if (pattern is TApp pApp && actual is TApp aApp)
+        {
+            if (!TryMatch(pApp.Type, aApp.Type, subs))
+                return false;
+
+            if (pApp.TypeArguments.Count != aApp.TypeArguments.Count)
+                return false;
+
+            for (int i = 0; i < pApp.TypeArguments.Count; i++)
+            {
+                if (!TryMatch(pApp.TypeArguments[i], aApp.TypeArguments[i], subs))
+                    return false;
+            }
+            return true;
+        }
+
+        return Equality(pattern, actual);
+    }
+
+    public bool TryAddExtension(Typ typ, Member member)
+    {
+        if (!TryGetType(typ, out var info))
+        {
+            diag.ReportTypeNotFound(GetFullTypeName(typ), typ.Location);
+            return false;
+        }
+        if (info.Members.ContainsKey(member))
+        {
+            diag.ReportMemberAlreadyExists(member);
+            return false;
+        }
+
+        var internalName = GetInternalTypeName(typ);
+        if (!_extensionMembers.TryGetValue(internalName, out var extensionsByName))
+            _extensionMembers.Add(internalName, extensionsByName = []);
+        
+        if (!extensionsByName.TryGetValue(member.Name, out var extensions))
+            extensionsByName.Add(member.Name, extensions = []);
+
+        if (extensions.Any(e => Equality(e.OwnerType, typ)))
+        {
+            diag.ReportMemberAlreadyExists(member);
+            return false;
+        }
+    
+        extensions.Add(new ExtensionMember(typ, member));
+        return true;
     }
 }

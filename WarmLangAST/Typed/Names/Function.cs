@@ -10,7 +10,7 @@ public class Function : Variable
     public Function(LocatableName name,
                     ImmutableArray<TParameter>? typeParameters,
                     ImmutableArray<Parameter> parameters,
-                    TFun type, Typ returnType,
+                    TFun type,
                     Typ? ownerType = null,
                     bool isGlobal = true)
     : base(name, type)
@@ -19,7 +19,7 @@ public class Function : Variable
         Parameters = parameters;
         OwnerType = ownerType;
         IsGlobal = isGlobal;
-        ReturnType = returnType;
+        ReturnType = type.ReturnType;
     }
 
     public ImmutableArray<TParameter> TypeParameters { get; }
@@ -94,7 +94,7 @@ public class Function : Variable
             var lname = new LocatableName(name, BUILT_IN_LOCATION);
             var paramss = parameters.ToImmutableArray();
             var funcType = Typ.Fun(returnType, paramss.Select(p => p.Type), BUILT_IN_LOCATION);
-            return new(lname, [], parameters.ToImmutableArray(), funcType, returnType, isGlobal: true);
+            return new(lname, [], parameters.ToImmutableArray(), funcType, isGlobal: true);
         }
     }
 
