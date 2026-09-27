@@ -19,6 +19,17 @@ public static class BuiltInFunctions
 
     public static readonly Function StrLen = CreateBuiltinFunction("strLen", Typs.Int, Parameter("s", Typs.String, 0));
 
+    public static readonly Function StrItem = 
+        CreateBuiltinFunctionExtension(Typs.String, "__item", Typs.Int, [], Parameter("s", Typs.String, 0), Parameter("index", Typs.Int, 1));
+    
+    public static readonly Function ListItem = //function List<T>.__item(List<T> list, int index) T
+        CreateBuiltinFunctionExtension(
+            Typs.List(Typs.TypParameter("T")), 
+            "__item", 
+            Typs.TypParameter("T"), 
+            [Typs.TypParameter("T")], 
+            Parameter("list", Typs.List(Typs.TypParameter("T")), 0), Parameter("index", Typs.Int, 1));
+
     public static IEnumerable<Function> GetBuiltInFunctions()
     {
         yield return StdWrite;
@@ -27,6 +38,8 @@ public static class BuiltInFunctions
         yield return StdRead;
         yield return StrLen;
         yield return StdClear;
+        yield return StrItem;
+        yield return ListItem;
     }
 
     extension(Function function)

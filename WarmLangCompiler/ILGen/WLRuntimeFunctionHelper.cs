@@ -59,7 +59,7 @@ public class WLRuntimeFunctionHelper
                                                MethodAttributes.Public | MethodAttributes.Static, 
                                                typeManager.GetType(Bool));
         _program.Methods.Add(wlEqualsDef);
-        var dotnetObject = typeManager.GetType(EmitterTypeSymbolHelpers.CILBaseTypeSymbol);
+        var dotnetObject = typeManager.GetType(EmitterTypHelpers.CILBaseTypeSymbol);
         var arg1 = new ParameterDefinition("arg1", ParameterAttributes.None, dotnetObject);
         var arg2 = new ParameterDefinition("arg2", ParameterAttributes.None, dotnetObject);
         wlEqualsDef.Parameters.Add(arg1);
@@ -224,7 +224,7 @@ public class WLRuntimeFunctionHelper
         wlToString.Parameters.Add(arg);
         _program.Methods.Add(wlToString);
 
-        var dotnetObject = typeManager.GetType(EmitterTypeSymbolHelpers.CILBaseTypeSymbol);
+        var dotnetObject = typeManager.GetType(EmitterTypHelpers.CILBaseTypeSymbol);
 
         var body = wlToString.Body;
         body.InitLocals = true;

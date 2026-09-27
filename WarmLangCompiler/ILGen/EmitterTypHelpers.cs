@@ -2,11 +2,11 @@ using System.Collections.Immutable;
 using WarmLangAST.Typs;
 using static WarmLangAST.Typs.Typ.WithNoLocation;
 namespace WarmLangCompiler.ILGen;
-public static class EmitterTypeSymbolHelpers
+public static class EmitterTypHelpers
 {
     private static readonly Typ _cilBaseType = Name("object");
     private static readonly Typ _closureType = Name("wl-closure");
-    public static readonly Typ CILListBase = List(TypParameter("T"));
+    public static readonly Typ CILListBase = Name("##wl-list");
     private static readonly ImmutableDictionary<Typ, string> _toCIL = new (Typ, string)[]
     {
         (Int, "System.Int32"),       (Bool, "System.Boolean"), 

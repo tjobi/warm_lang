@@ -5,7 +5,7 @@ using WarmLangAST.Typs;
 using WarmLangCompiler.Builtins;
 using WarmLangUtility.ErrorReporting;
 
-using static WarmLangCompiler.ILGen.EmitterTypeSymbolHelpers;
+using static WarmLangCompiler.ILGen.EmitterTypHelpers;
 using static WarmLangAST.Typs.Typ.WithNoLocation;
 using static WarmLangAST.Typed.TypedBinaryOperatorKind;
 using Mono.Cecil.Cil;
@@ -774,17 +774,21 @@ public class Emitter
                 return;
             case TypedSubscriptAccess sa:
                 var targetType = sa.Target.Type;
-                if (_typeCtx.Equality(targetType, TypString) || _typeCtx.IsListTypeAndGetNested(targetType, out var _))
+                EmitLoadAccess(processor, sa.Target);
+                EmitExpression(processor, sa.Index);
+                if (sa.Function == BuiltInFunctions.StrItem)
                 {
-                    EmitLoadAccess(processor, sa.Target);
-                    EmitExpression(processor, sa.Index);
-                    if (_typeCtx.Equality(targetType, TypString))
-                        processor.Emit(OpCodes.Callvirt, _stringSubscript);
-                    else if (_cilTypeManager.IsListType(targetType))
-                        processor.Emit(OpCodes.Callvirt, _listMethods.Subscript(targetType));
+                    processor.Emit(OpCodes.Callvirt, _stringSubscript);
+                    return;            
+                }
+                if (sa.Function == BuiltInFunctions.ListItem 
+                    || sa.Function is FunctionTypeApp fa && fa.SpecializedFrom == BuiltInFunctions.ListItem)
+                {
+                    processor.Emit(OpCodes.Callvirt, _listMethods.Subscript(targetType));
                     return;
                 }
-                throw new NotImplementedException($"{nameof(EmitLoadAccess)} doesn't do subscripting for '{targetType}' yet");
+                processor.Emit(OpCodes.Call, _funcs[sa.Function]);
+                return;
             case TypedExprAccess ae:
                 EmitExpression(processor, ae.Expression);
                 break;
@@ -856,41 +860,36 @@ public class Emitter
         )
     {
         VariableDefinition tmpVar;
-        Typ? targetType = null;
         switch (assignment.Access)
         {
             case TypedNameAccess name:
-                // var instrBefore = GetLastInstruction(processor);
-                // var isVariableInClosure = IsVariableInCurrentFuncClosure(name.Symbol);
-
                 EmitExpression(processor, assignment.RightHandSide);
-
-                //Very important to dup because the assignment will consume the value, but we want to leave a value on the stack.
-                // if (!isVariableInClosure) processor.Emit(OpCodes.Dup);
-
                 EmitStoreLocation(processor, name.Var);
-
-                // if (isVariableInClosure) EmitLoadAccess(processor, name); //must leave something to pop.
                 break;
-            case TypedSubscriptAccess { Target: var target, Index: var index}:
-                targetType = target.Type;
-                if (_cilTypeManager.IsListType(targetType))
+            case TypedSubscriptAccess { Target: var target, Index: var index, Function: var func }:
+                if (func is FunctionTypeApp fa && fa.SpecializedFrom == BuiltInFunctions.ListItem)
                 {
                     var rhsType = CilTypeOf(assignment.RightHandSide.Type);
+                    var setItem = processor.Create(OpCodes.Callvirt, _listMethods.Update(target.Type));
+                    EmitLoadAccess(processor, target);
+                    EmitExpression(processor, index);
+                    EmitExpression(processor, assignment.RightHandSide);
+                    if (!leaveValueOnStack) 
+                    {
+                        processor.Append(setItem);
+                        return;
+                    }
                     //introduces a local variable, because 'System.Void ArrayList::set_Item(int32,object)' eats the right-hand-side
                     //And we cannot emit the right hand side again, since it may mutate other state...
                     tmpVar = new VariableDefinition(rhsType);
                     processor.Body.Variables.Add(tmpVar);
-                    EmitLoadAccess(processor, target);
-                    EmitExpression(processor, index);
-                    EmitExpression(processor, assignment.RightHandSide);
                     processor.Emit(OpCodes.Stloc, tmpVar);
                     processor.Emit(OpCodes.Ldloc, tmpVar);
-                    processor.Emit(OpCodes.Callvirt, _listMethods.Update(targetType));
+                    processor.Append(setItem);
                     processor.Emit(OpCodes.Ldloc, tmpVar);
                     return;
                 }
-                throw new NotImplementedException($"{nameof(EmitAssignmentExpression)} doesn't allow assignments into type '{assignment.Access.Type}'");
+                throw new NotImplementedException($"{nameof(EmitAssignmentExpression)} doesn't allow assignments into type '{target.Type}'");
             case TypedMemberAccess {Target: var target, Member: MemberField field }:
                 if (!_typeCtx.TryGetType(target.Type, out var targetTypeInfo))
                     throw new Exception($"{nameof(Emitter)} - compiler bug, couldn't find info of {target.Type} when emitting an assignment expression");

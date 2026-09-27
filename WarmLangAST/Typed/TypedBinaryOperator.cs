@@ -59,8 +59,12 @@ public sealed class TypedBinaryOperator
         //TODO: Should we cache these?
         return (op.Kind, left, right) switch
         {
+            (Equal,_,_)     when ctx.Equality(left, right) => 
+                new(op, TypedBinaryOperatorKind.Equals, ctx.Substitute(left), ctx.Substitute(right), Bool),
+            (NotEqual,_,_)  when ctx.Equality(left, right) => 
+                new(op, TypedBinaryOperatorKind.Equals, ctx.Substitute(left), ctx.Substitute(right), Bool),
             //List add '::' operator
-            (Concat, _, _) when isLeftList && ctx.Equality(leftNested!, right) => new(op, ListAdd, left, right, left),
+            (Concat, _, _)  when isLeftList && ctx.Equality(leftNested!, right) => new(op, ListAdd, left, right, left),
             _ => null,
         };
     }

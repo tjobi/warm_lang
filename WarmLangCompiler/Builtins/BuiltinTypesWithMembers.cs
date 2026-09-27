@@ -25,11 +25,19 @@ public static class BuiltinTypesWithMembers
 
     private static List<Member> StringMembers()
     {
-        return [ new MemberField(LocatableName.Dummy("len"), Int, isReadOnly:true, isBuiltin: true) ];
+        return [
+            new MemberField(LocatableName.Dummy("len"), Int, isReadOnly:true, isBuiltin: true),
+            new MemberFunc(BuiltInFunctions.StrItem)
+        ];
     }
+
+    private static Parameter Param(string name, Typ type, int index) => new(LocatableName.Dummy(name), type, index);
 
     private static List<Member> ListMembers()
     {
-        return [ new MemberField(LocatableName.Dummy("len"), Int, isReadOnly:true, isBuiltin: true) ];
+        return [
+            new MemberField(LocatableName.Dummy("len"), Int, isReadOnly:true, isBuiltin: true),
+            new MemberFunc(BuiltInFunctions.ListItem)
+        ];
     }
 }

@@ -21,7 +21,7 @@ public abstract class Typ(TextLocation location) : ILocatable
             return false;
         switch (a, b)
         {
-            case (TError, TError): return false;
+            case (TError, TError):
             case (BadTyp, BadTyp):
             case (TInt, TInt):
             case (TBool, TBool):
@@ -84,5 +84,6 @@ public abstract class Typ(TextLocation location) : ILocatable
         public static TList List(Typ innerType) => new(TextLocation.EmptyFile, innerType);
         public static TName Name(string name) => new(name, TextLocation.EmptyFile);
         public static TParameter TypParameter(string name) => new(new LocatableName(name, TextLocation.EmptyFile));
+        public static TFun Fun(Typ ret, IEnumerable<Typ> paramTypes) => new(ret, [..paramTypes], TextLocation.EmptyFile);
     }
 }

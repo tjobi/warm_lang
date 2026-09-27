@@ -6,6 +6,6 @@ public sealed class TError : Typ
 
     public override string ToString()
     {
-        return "Error";
+        return "error";
     }
 }

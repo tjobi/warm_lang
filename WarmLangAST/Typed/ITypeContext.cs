@@ -17,6 +17,7 @@ public interface ITypeContext
     public IEnumerable<(TName, TypeInfo)> GetDeclaredTypesAndNames();
     public IEnumerable<TypeInfo> GetDeclaredTypes();
     public TypeInfo GetType(Typ a);
+    public Typ Substitute(Typ pattern);
 
     /// <summary>
     /// Tries to get the information about type a. Returns true if the type is found, false otherwise.

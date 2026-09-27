@@ -9,9 +9,5 @@ public sealed class TList : Typ
         InnerType = typ;
     }
 
-    public override string ToString()
-    {
-        var innerStr = InnerType.ToString();
-        return $"list<{innerStr}>";
-    }
+    public override string ToString() => $"List<{InnerType}>";
 }

@@ -51,7 +51,8 @@ public sealed class TypeChecker
 
         foreach (var (function, body) in _bodyOf)
         {
-            using var scopeToken = _context.PushTypeParameters(function.TypeParameters);
+            //Suppress errors from pushing type parameters this type, we've already reported it once
+            using var scopeToken = _context.PushTypeParameters(function.TypeParameters, suppress: true);
             var locals = PushVarScope();
             TypedBlockStatement typedBody;
             {
@@ -174,7 +175,7 @@ public sealed class TypeChecker
         var conversion = Conversion.GetConversion(_context, rhs.Type, type);
         if (!conversion.Exists)
         {
-            if (!_context.Equality(type, Typ.WithNoLocation.Error) || !_context.Equality(type, Typ.WithNoLocation.Error))
+            if (!_context.Equality(type, Typ.WithNoLocation.Error) && !_context.Equality(rhs.Type, Typ.WithNoLocation.Error))
             {
                 _diag.ReportCannotConvertToType(rhs, type, rhs.Type);
             }
@@ -327,7 +328,7 @@ public sealed class TypeChecker
         {
             var boundFirst = TypeCheckExpression(le.Elements[0]);
             var innerType = boundFirst.Type;
-            elements = [boundFirst, .. le.Elements.Select(e => CheckExpression(e, innerType))];
+            elements = [boundFirst, .. le.Elements.Skip(1).Select(e => CheckExpression(e, innerType))];
             listType = Typ.List(le.Location, innerType);
         }
         _context.CheckType(listType);
@@ -445,7 +446,7 @@ public sealed class TypeChecker
                         return new TypedInvalidAccess();
                     }
                     var boundIndexExpr = TypeCheckExpression(sa.Index);
-                    return new TypedSubscriptAccess(boundTarget, boundIndexExpr, subscript.Type, subscript.IsReadOnly);
+                    return new TypedSubscriptAccess(boundTarget, boundIndexExpr, subscript.Type, subscript.Func, subscript.IsReadOnly);
                 }
             case InvalidAccess:
                 return new TypedInvalidAccess();
@@ -881,11 +882,18 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         }
     }
 
-    internal TypeContextScopeToken PushTypeParameters(IList<TParameter>? tparams)
+    internal TypeContextScopeToken PushTypeParameters(IList<TParameter>? tparams, bool suppress = false)
     {
         if (tparams is not null)
         {
-            _typeParameterScope.Push([.. tparams.Select(tp => tp.Name)]);
+            var scope = new HashSet<string>();
+            _typeParameterScope.Push(scope);
+            foreach (var tp in tparams)
+            {
+                if (!suppress && TypeParameterExistsInScope(tp.Name))
+                    diag.ReportTypeParameterAlreadyDeclared(LocatableName.Create(tp.Name, tp.Location));
+                scope.Add(tp.Name);
+            }
         }
         return new(this, activate: tparams is not null);
     }
@@ -920,28 +928,45 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
                                 .ToImmutableArray();
             var type = typeParameters.Length > 0 ? Typ.WithNoLocation.Name(name) : typ;
             var info = _types[name] = new TypeInfo(type, typeParameters);
-            foreach (var member in members)
+            foreach (var member in members.OfType<MemberField>())
                 if (!info.TryAddMember(member))
                     throw new Exception("Built-in member already exists in type context -- compiler bug!");
+                
+            foreach (var member in members.OfType<MemberFunc>())
+            {
+                //Very important that we use 'typ' here, since that is the actual generic shape of the type
+                //  'info.Type' has been turned to a TName, which is not usable for extensions
+                if (!TryAddExtension(typ, member))
+                    throw new Exception("Built-in extension member already exists in type context -- compiler bug!");
+            }
         }
+    }
+
+    private static string GetInternalTypeName(Typ a)
+    {
+        if (TryGetNameOfTyp(a, out var name))
+            return name;
+        throw new Exception($"{nameof(GetInternalTypeName)} failed to retrieve an internal name for type '{a}'");
     }
 
     private static bool TryGetNameOfTyp(Typ typ, [NotNullWhen(true)] out string? name)
     {
         name = typ switch
         {
-            TName tname => tname.Name,
-            TParameter or TVar or TVoid or TError or BadTyp or TFun => null, //TODO: Are these extendable or not?
-            TString => "__WL_STRING",
-            TInt => "__WL_INT",
-            TBool => "__WL_BOOL",
-            TList _ => "__WL_LIST",
+            TInt => "int",
+            TBool => "bool",
+            TString => "string",
+            TVoid => "void",
+            TError => "error",
+            TName {Name: var n} => n,
+            TList => "List",
             TApp { Type: var t} when TryGetNameOfTyp(t, out name) => name,
             _ => null
         };
         return name is not null;
     }
 
+    
     internal bool TryGetTypeInfo(Typ typ, [NotNullWhen(true)] out TypeInfo? typeInfo)
     {
         typeInfo = null;
@@ -960,41 +985,11 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         return _types.TryGetValue(name, out typeInfo);
     }
 
-    internal static TypeSchema Mono(Typ type) => TypeSchema.Mono(type);
-    internal static TypeSchema Forall(Typ type, List<TParameter> typeParameters) => TypeSchema.Forall(type, typeParameters);
-
-    internal abstract class TypeSchema(Typ type)
+    public bool TryGetType(Typ a, [NotNullWhen(true)] out TypeInfo? info) => TryGetTypeInfo(a, out info);
+    public TypeInfo GetType(Typ a)
     {
-        public Typ Type { get; } = type;
-
-        public abstract Typ Instantiate();
-
-        public static ForallSchema Forall(Typ type, List<TParameter> typeParameters) => new(type, typeParameters);
-        public static MonoSchema Mono(Typ type) => new(type);
-
-        internal class MonoSchema(Typ typ) : TypeSchema(typ)
-        {
-            public override Typ Instantiate() => Type;
-        }
-
-        internal class ForallSchema(Typ type, List<TParameter> typeParameters) : TypeSchema(type)
-        {
-            public List<TParameter> TypeParameters { get; } = typeParameters;
-
-            public override Typ Instantiate()
-            {
-                throw new NotImplementedException();
-            }
-        }
-    }
-
-    internal TypeSchema GetTypeSchema(TypeInfo t)
-    {
-        var type = t.Type;
-        if (t.HasTypeParameters)
-            return TypeSchema.Forall(type, [.. t.TypeParameters.Value]);
-        else
-            return TypeSchema.Mono(type);
+        TryGetTypeInfo(a, out var info);
+        return info ?? throw new Exception($"Type '{a}' not found in context");
     }
 
     public HashSet<string> GetFreeTypeParameters(Typ t)
@@ -1022,15 +1017,17 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         return TryGetTypeInfo(name, out var _) || TypeParameterExistsInScope(name);
     }
 
-    public record SubscriptResult(Typ Type, bool IsReadOnly);
-    internal bool IsSubscriptable(Typ type, [NotNullWhen(true)] out SubscriptResult? resultType)
+    public record SubscriptResult(Typ Type, Function Func, bool IsReadOnly);
+    internal bool IsSubscriptable(Typ type, [NotNullWhen(true)] out SubscriptResult? subscript)
     {
-        resultType = null;
-        if (!HasFunction(type, "__item", out var f))
+        subscript = null;
+        if (!TryGetMember(type, "__item", out var member) || member is not MemberFunc method)
             return false;
-        //TODO: Should probably be a property of the member?
-        resultType = new SubscriptResult(f.ReturnType, IsReadOnly: false);
-        return resultType is not null;
+        var f = method.Function;
+        //TODO: For now, every thing isn't a list can only read when subscripting ... in future hopefully the function can define this property
+        var isReadOnly = !Equality(type, Typ.WithNoLocation.List(f.ReturnType));
+        subscript = new SubscriptResult(f.ReturnType, f, IsReadOnly: isReadOnly);
+        return subscript is not null;
     }
 
     public bool Equality(Typ a, Typ b)
@@ -1061,19 +1058,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             && args is not null && f.Parameters.Select(p => p.Type).SequenceEqual(args);
             //TODO: typeArgs?
     }
-
-    private static string GetInternalTypeName(Typ a) => a switch
-    {
-        TInt => "int",
-        TBool => "bool",
-        TString => "string",
-        TVoid => "void",
-        TError => "error",
-        TName tname => tname.Name,
-        TList => "List",
-        TApp tapp => GetInternalTypeName(tapp.Type),
-        _ => throw new NotImplementedException($"{nameof(GetInternalTypeName)} not implemented for type {a.GetType().Name}")
-    };
 
     public static bool TryGetTypeName(Typ a, [NotNullWhen(true)] out string? name)
     {
@@ -1173,19 +1157,12 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
 
     public IEnumerable<(TName, TypeInfo)> GetDeclaredTypesAndNames()
     {
-        return _types.Values.Where(t => t.Type is TName).Select(t => ((TName)t.Type, t));
+        return _types.Values.Where(t => t.Type is TName n && n.Name != "List").Select(t => ((TName)t.Type, t));
     }
 
     public IEnumerable<TypeInfo> GetDeclaredTypes()
     {
         return _types.Values.Where(t => t.Type is TName);
-    }
-
-    public TypeInfo GetType(Typ a) => _types[GetInternalTypeName(a)];
-
-    public bool TryGetType(Typ a, [NotNullWhen(true)] out TypeInfo? info)
-    {
-        return _types.TryGetValue(GetInternalTypeName(a), out info);
     }
 
     public Typ SubstituteTypeParameters(Typ typ, Dictionary<string, Typ> substitution)
@@ -1206,7 +1183,7 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             _ => typ // TInt, TBool, TString, TVoid, TError, BadTyp, TVar
         };
     }
-
+    public Typ Substitute(Typ typ) => SubstituteTypeParametersFromContext(typ);
     public Typ SubstituteTypeParametersFromContext(Typ typ)
     {
         return typ switch
@@ -1272,8 +1249,15 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         //Look for exact copy
         if (extensions.FirstOrDefault(e => Equality(e.OwnerType, typ)) is {} exact)
         {
-            member = exact.Member;
-            return true;
+            //Problem is that a generic extension method still require type parameters to be applied 
+            //  Inside a function 'Set<T>.add(Set<T> self, T value)' you might call the function
+            //  'Set<T>.contains(Set<T> self, T value)' - now return 'contains' as is will break, 
+            //  because it needs its type argument 'T' ... so the hack is to just let the generic branch catch these  
+            if (exact.Member is not MemberFunc { Function.HasTypeParameters: true })
+            {
+                member = exact.Member;
+                return true;
+            }
         }
 
         //Look for a generic
@@ -1319,6 +1303,9 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             subs[p.Name] = actual;
             return true;
         }
+
+        if (pattern is TList pList && actual is TList aList)
+            return TryMatch(pList.InnerType, aList.InnerType, subs);
 
         if (pattern is TApp pApp && actual is TApp aApp)
         {

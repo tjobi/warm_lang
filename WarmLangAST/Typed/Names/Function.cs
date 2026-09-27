@@ -89,6 +89,7 @@ public class Function : Variable
             ImmutableArray<Parameter> parameters,
             TFun funcType, Typ returnType)
         => new(nameToken, typeParameters, parameters, funcType, returnType, isGlobal: false);
+        
         public static Function CreateBuiltinFunction(string name, Typ returnType, params Span<Parameter> parameters)
         {
             var lname = new LocatableName(name, BUILT_IN_LOCATION);
@@ -96,6 +97,19 @@ public class Function : Variable
             var funcType = Typ.Fun(returnType, paramss.Select(p => p.Type), BUILT_IN_LOCATION);
             return new(lname, [], parameters.ToImmutableArray(), funcType, isGlobal: true);
         }
+
+        public static Function CreateBuiltinFunctionExtension(
+            Typ ownerType, string fname, 
+            Typ returnType, Span<TParameter> typeParameters = default,
+            params Span<Parameter> parameters)
+        {
+            var lname = new LocatableName(fname, BUILT_IN_LOCATION);
+            var typeParams = typeParameters.ToImmutableArray();
+            var paramss = parameters.ToImmutableArray();
+            var funcType = Typ.Fun(returnType, paramss.Select(p => p.Type), BUILT_IN_LOCATION);
+            return new(lname, typeParams, paramss, funcType, ownerType, isGlobal: true);
+        }
+
     }
 
 }

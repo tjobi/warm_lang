@@ -11,7 +11,6 @@ public sealed class CilTypeManager
     private readonly Dictionary<Typ, TypeReference> toCILType;
 
     private record CachedSignature(Typ Type, string Name, int Arity);
-    private readonly Dictionary<CachedSignature, MethodReference> methodCache;
     private readonly Dictionary<int, TypeReference> funcTypeCache;
     private readonly Dictionary<int, TypeReference> actionTypecache;
     private readonly Dictionary<TParameter, GenericParameter> typeParameters;
@@ -28,7 +27,6 @@ public sealed class CilTypeManager
                           AssemblyDefinition mscorlib)
     {
         toCILType = [];
-        methodCache = [];
         ListHelper = new(this);
         funcTypeCache = [];
         actionTypecache = [];
@@ -72,17 +70,21 @@ public sealed class CilTypeManager
 
     public TypeReference GetType(Typ type)
     {
-        if (toCILType.TryGetValue(type, out var typeRef)) return typeRef;
-
         switch (type)
         {
+            case TInt or TBool or TString or TVoid:
+                return toCILType[type];
             case TName n:
+                if (toCILType.TryGetValue(type, out var typeRef)) 
+                    return typeRef;
                 throw new Exception($"Compiler bug - {nameof(TName)}('{n}') should have been added to toCILType before this point");
-            case TList l: 
-                var innerType = GetType(l.InnerType);
-                var listType = GetType(EmitterTypeSymbolHelpers.CILListBase);
-                listType = listType.MakeGenericInstanceType(innerType);
-                return toCILType[type] = listType;
+            case TList l:
+                {
+                    var innerType = GetType(l.InnerType);
+                    var genericBase = GetType(EmitterTypHelpers.CILListBase);
+                    var instantiated = genericBase.MakeGenericInstanceType(innerType);
+                    return toCILType[type] = instantiated;
+                }
             case TApp tapp:
                 {
                     var genericBase = GetType(tapp.Type);
@@ -120,17 +122,12 @@ public sealed class CilTypeManager
     */
     public MethodReference GetSpecializedMethod(Typ type, string name, int arity)
     {
-        var signature = new CachedSignature(type, name, arity);
-        if (methodCache.TryGetValue(signature, out MethodReference? value)) return value;
-
-        //FIXME: Should we add some sort of check to make sure only valid "GenericTypeInfo" or "ListTypeInfo" goes here?
-
-        //Needs be here because GetType has side effects - it creates TypeReferences ... nasty ;(
         var specializedType = GetType(type);
         TypeReference baseType = type switch
         {
             TFun f => specializedType, // GetType(type : TFun) returns exactly Func<arg1, arg2,..., returnType> which is needed here
             TApp tapp => toCILType[tapp.Type], // this is equivalent to 'GenericTypeInfo gt => toCILType[gt.SpecializedFrom]'
+            TList => toCILType[EmitterTypHelpers.CILListBase],
             _ => toCILType[type]
         };
 
@@ -154,7 +151,7 @@ public sealed class CilTypeManager
         {
             specializedMethod.Parameters.Add(@param);
         }
-        return methodCache[signature] = specializedMethod;
+        return specializedMethod;
     }
 
     public MethodReference GetSpecializedConstructor(Typ type, MethodReference ctor)
@@ -171,7 +168,7 @@ public sealed class CilTypeManager
     {
         if (ctx.Equality(type, Typ.WithNoLocation.Error)) return false;
         // return infoOf[type] is ListTypeInfo;
-        return ctx.TryGetType(type, out var info) && info.Type is TName { Name: "list" };
+        return ctx.TryGetType(type, out var info) && info.Type is TName { Name: "List" };
     }
 
     public bool TryGetTypeInfo(Typ type, [NotNullWhen(true)] out TypeInfo? result)

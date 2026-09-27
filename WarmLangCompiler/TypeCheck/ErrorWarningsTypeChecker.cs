@@ -5,9 +5,9 @@ using WarmLangLexerParser;
 using WarmLangUtility;
 using WarmLangUtility.ErrorReporting;
 
-namespace WarmLangCompiler.Binding;
+namespace WarmLangCompiler.TypeCheck;
 
-internal static class BinderErrorWarnings
+internal static class ErrorWarningsTypeChecker
 {
     internal static void ReportBinaryOperatorCannotBeApplied(this ErrorWarrningBag bag, TextLocation loc, Operator op, Typ left, Typ right)
     {
@@ -32,6 +32,12 @@ internal static class BinderErrorWarnings
     {
         var message = $"A type named '{name}' is already defined";
         bag.Report(message, true, location);
+    }
+
+    internal static void ReportTypeParameterAlreadyDeclared(this ErrorWarrningBag bag, LocatableName name)
+    {
+        var message = $"A type parameter named '{name}' is already defined in this scope";
+        bag.Report(message, true, name.Location);
     }
 
     internal static void ReportNameDoesNotExist(this ErrorWarrningBag bag, TextLocation location, string name)
