@@ -423,9 +423,10 @@ public sealed class TypeChecker
                     {
                         _diag.ReportFeatureNotImplemented(access.Location, "method access without immediate call");   
                     }
-                    if (typeInfo.TypeParameters is {} ts && targetType is TApp tapp)
+                    if (typeInfo.TypeParameters is {} ts && targetType is TApp or TList)
                     {
-                        var subs = ts.Zip(tapp.TypeArguments, (tp, targ) => (tp.Name, targ)).ToDictionary();
+                        var typeArgs = targetType is TApp tapp ? tapp.TypeArguments : [((TList)targetType).InnerType];
+                        var subs = ts.Zip(typeArgs, (tp, targ) => (tp.Name, targ)).ToDictionary();
                         var memberType = _context.SubstituteTypeParameters(memberInfo.Type, subs);
                         return new TypedMemberAccess(access, target, memberInfo, memberType);
                     }
@@ -515,7 +516,8 @@ public sealed class TypeChecker
         if (f.HasTypeParameters)
         {
             var tps = f.TypeParameters;
-            var remainingTypeParams = obj.Type is not TApp tapp ? tps : tps.Skip(tapp.TypeArguments.Count);
+            var typeArgsFromObj = obj.Type is TApp tapp ? tapp.TypeArguments : [((TList)obj.Type).InnerType];
+            var remainingTypeParams = tps.Skip(typeArgsFromObj.Count);
             
             if (remainingTypeParams.Any())
                 _diag.ReportFeatureNotImplemented(ce.Location, "generic method call on function that takes additional type parameters - TODO");
