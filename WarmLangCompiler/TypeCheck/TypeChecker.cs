@@ -275,6 +275,12 @@ public sealed class TypeChecker
             return new TypedErrorExpression(se);
         }
 
+        if (info.HasTypeParameters && se.ObjectType is not TApp)
+        {
+            _diag.ReportCannotInstantiateGenericTypeWithoutTypeArguments(se.ObjectType.Location, se.ObjectType, info.TypeParameters.Value.Length);
+            return new TypedErrorExpression(se);
+        }
+
         var type = info.Type;
         Dictionary<string, Typ>? subs = null;
         if (se.ObjectType is TApp tapp)

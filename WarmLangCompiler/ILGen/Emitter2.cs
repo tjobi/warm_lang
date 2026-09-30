@@ -830,6 +830,10 @@ public class Emitter
             }
             EmitMethodClosureAccess(processor, expectedFType, target, _funcs[f]);
         }
+        else if (f.IsBuiltInFunction())
+        {
+            EmitStaticFuncAccess(processor, expectedFType, _builtInFunctions[f]);
+        }
         else EmitStaticFuncAccess(processor, expectedFType, _funcs[f]);
     }
 

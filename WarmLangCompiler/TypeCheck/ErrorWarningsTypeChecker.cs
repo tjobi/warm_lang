@@ -260,7 +260,7 @@ internal static class ErrorWarningsTypeChecker
 
     internal static void ReportCannotInstantiateGenericTypeWithoutTypeArguments(this ErrorWarrningBag bag, TextLocation location, Typ type, int requiedTypeArgs)
     {
-        var message = $"The generic type '{type}' requires '{requiedTypeArgs}' type arguments";
+        var message = $"The generic type '{type}' requires {requiedTypeArgs} type argument(s)";
         bag.Report(message, true, location);
     }
 
