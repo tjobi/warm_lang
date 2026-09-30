@@ -219,9 +219,46 @@ public sealed class TypeChecker
         throw new NotImplementedException();
     }
 
-    private TypedExpression TypeFuncTypeApplication(FuncTypeApplication application, bool expectCallable)
+    private TypedExpression TypeFuncTypeApplication(FuncTypeApplication app, bool immediateCall = false)
     {
-        throw new NotImplementedException();
+        //TODO: immediateCAll should be passed on incase we reach a member? or not ???
+        var (acc, ftype, fun) = TypeCheckAccessCallable(app.AppliedOn, immediateCall: immediateCall, allowTypeParameters: true);
+
+        if (ftype is null)
+            return new TypedErrorExpression(app);
+        
+        if (fun is null)
+        {
+            _diag.ReportFeatureNotImplemented(app.Location, "type application on a non-function name");
+            return new TypedErrorExpression(app);
+        }
+
+        if (fun.TypeParameters is not {Length: >0} tparams)
+        {
+            _diag.ReportFunctionCannotBeUsedWithTypeArguments(app.Location, ftype);
+            return new TypedAccessExpression(app, ftype, acc);
+        }
+
+        var typeArgs = app.TypeParams.Select(_context.SubstituteTypeParametersFromContext).ToList();
+        typeArgs.ForEach(_context.CheckType);
+
+        if (fun is FunctionTypeApp fta)
+        {
+            typeArgs = [.. fta.TypeArguments, ..typeArgs];
+            fun = fta.SpecializedFrom;
+        }
+        
+        if (tparams.Length != typeArgs.Count)
+        {
+            _diag.ReportFunctionMismatchingTypeParameters(app.Location, expected: tparams.Length, received: typeArgs.Count);
+            return new TypedErrorExpression(app);
+        }
+
+        var subs = tparams.Zip(typeArgs, (tp, targ) => (tp.Name, targ)).ToDictionary();
+        var specFtype = (TFun) _context.SubstituteTypeParameters(ftype, subs);
+        var @params = fun.Parameters.Zip(specFtype.ParameterTypes, (p, t) => new Parameter(p, t, p.Position));
+        var func = new FunctionTypeApp(fun, typeArgs, [.. @params], specFtype, app.Location);
+        return new TypedFuncTypeApplication(app, acc, func);
     }
 
     private TypedExpression TypeCheckObjectInit(ObjectInitExpression se)
@@ -375,29 +412,28 @@ public sealed class TypeChecker
         return new TypedAccessExpression(ae, access);
     }
 
-    private TypedAccess TypeCheckAccess(Access access, bool expectCallable = false)
+    private TypedAccess TypeCheckAccess(Access access, bool immediateCall = false, bool allowTypeParameters = false)
     {
         switch(access)
         {
-            case NameAccess nameAccess:
-                //TODO: This doesn't adjust for the case where F is a generic.
-                var name = nameAccess.Name;
-                Variable? var;
-                if (TryGetGlobal(name, out var))
+            case NameAccess { Name: var name, Location: var loc}:
                 {
+                    if (!TryGetGlobal(name, out var var) && !TryGetLocal(name, out var))
+                    {
+                        _diag.ReportNameDoesNotExist(loc, name);
+                        return new TypedInvalidAccess();
+                    }
                     if (var is Function f)
+                    {
+                        if (f.HasTypeParameters && !allowTypeParameters)
+                        {
+                            _diag.ReportFeatureNotImplemented(loc, $"Cannot use function '{f}' in context that doesn't supply type parameters");
+                            return new TypedInvalidAccess();
+                        }
                         return new TypedFuncAccess(access, f);
+                    }
                     return new TypedNameAccess(access, var);
                 }
-
-                if (TryGetLocal(name, out var))
-                {
-                    if (var is Function f)
-                        return new TypedFuncAccess(access, f);
-                    return new TypedNameAccess(access, var);
-                }
-                _diag.ReportNameDoesNotExist(nameAccess.Location, name);
-                return new TypedInvalidAccess();
             case AccessPredefinedType t:
                 {
                     var type = _context.TryGetTypeInfo(t.Type, out var typeInfo) ? typeInfo.Type : Typ.Error(t.Type.Location);
@@ -419,7 +455,7 @@ public sealed class TypeChecker
                         _diag.ReportTypeHasNoSuchMember(targetType, member.MemberToken);
                         return new TypedInvalidAccess();
                     }
-                    if (memberInfo is MemberFunc f && !expectCallable)
+                    if (memberInfo is MemberFunc f && !immediateCall)
                     {
                         _diag.ReportFeatureNotImplemented(access.Location, "method access without immediate call");   
                     }
@@ -435,7 +471,7 @@ public sealed class TypeChecker
                 }
              case ExprAccess exprAccess:
                 {
-                    var expr = TypeCheckExpression(exprAccess.Expression);
+                    var expr = TypeCheckExpression(exprAccess.Expression, expectCallable: immediateCall);
                     return new TypedExprAccess(expr);
                 }
             case SubscriptAccess sa:
@@ -509,19 +545,22 @@ public sealed class TypeChecker
         var obj = acc switch
         {
           TypedMemberAccess { Target: var t} => t,
+          // xs |-> List<int> . xs.map<string>(intToString) --- method call, but the obj sits nested in target
+          //            target->^^    ^^^^^^^^<-FuncTypeApp
+          TypedExprAccess { Expression: TypedFuncTypeApplication {Access: TypedMemberAccess { Target: var t }}} => t,
           _ => 
             throw new NotImplementedException($"Method call on non-member access is not implemented yet - {acc.GetType().Name}")
         };
 
-        if (f.HasTypeParameters)
-        {
-            var tps = f.TypeParameters;
-            var typeArgsFromObj = obj.Type is TApp tapp ? tapp.TypeArguments : [((TList)obj.Type).InnerType];
-            var remainingTypeParams = tps.Skip(typeArgsFromObj.Count);
+        // if (f.HasTypeParameters)
+        // {
+        //     var tps = f.TypeParameters;
+        //     var typeArgsFromObj = obj.Type is TApp tapp ? tapp.TypeArguments : [((TList)obj.Type).InnerType];
+        //     var remainingTypeParams = tps.Skip(typeArgsFromObj.Count);
             
-            if (remainingTypeParams.Any())
-                _diag.ReportFeatureNotImplemented(ce.Location, "generic method call on function that takes additional type parameters - TODO");
-        }
+        //     if (remainingTypeParams.Any())
+        //         _diag.ReportFeatureNotImplemented(ce.Location, "generic method call on function that takes additional type parameters - TODO");
+        // }
 
         //We'll make the first argument be 'owner' which sits in 'acc'
         var typedArgs = ce.Arguments.Zip(ftype.ParameterTypes.Skip(1), CheckExpression);
@@ -529,9 +568,9 @@ public sealed class TypeChecker
         return new TypedCallExpression(ce, acc, f, [synthAccess, .. typedArgs], ftype.ReturnType);
     }
 
-    private (TypedAccess Acc, TFun? FuncType, Function? Func) TypeCheckAccessCallable(Access called)
+    private (TypedAccess Acc, TFun? FuncType, Function? Func) TypeCheckAccessCallable(Access called, bool immediateCall = true, bool allowTypeParameters = false)
     {
-        var acc = TypeCheckAccess(called, expectCallable: true);
+        var acc = TypeCheckAccess(called, immediateCall: immediateCall, allowTypeParameters: allowTypeParameters);
         if (acc is TypedInvalidAccess) return (acc, null, null);
 
         if (acc.Type is not TFun ftype)

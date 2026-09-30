@@ -12,6 +12,7 @@ using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
 using WarmLangCompiler.Typed.Lower;
 using WarmLangAST;
+using System.Diagnostics.CodeAnalysis;
 
 namespace WarmLangCompiler.ILGen;
 
@@ -430,17 +431,29 @@ public class Emitter
                 break;
             case TypedLambdaExpression lExpr:
                 throw new Exception($"{nameof(Emitter)}.{nameof(EmitExpression)} - should not have reached a lambda expression '{lExpr}' since it should've been lifted to a function declaration");
-            case TypedFuncTypeApplication appli:
-                EmitTypeApplication(processor, appli);
+            case TypedFuncTypeApplication app:
+                EmitTypeApplication(processor, app);
                 break;
             default:
                 throw new NotImplementedException($"{nameof(Emitter)} doesn't know '{expr} yet'");
         }
     }
 
-    private void EmitTypeApplication(ILProcessor processor, TypedFuncTypeApplication appli)
+    private void EmitTypeApplication(ILProcessor processor, TypedFuncTypeApplication app)
     {
-        throw new NotImplementedException("TODO: Type applications in emitter");
+        var fun = app.Specialized;
+        if (!TryGetFunctionDef(fun, out var methodBase))
+            return;
+        var generic = new GenericInstanceMethod(methodBase);
+        foreach (var typeParam in fun.TypeArguments)
+        {
+            generic.GenericArguments.Add(CilTypeOf(typeParam));
+        }
+        if (fun.SpecializedFrom.IsMemberFunc)
+        {
+            throw new NotImplementedException($"{nameof(EmitTypeApplication)} - doesn't know how to emit applied methods yet");
+        }
+        EmitStaticFuncAccess(processor, fun.Type, generic);
     }
 
     private void EmitConstantExpression(ILProcessor processor, TypedConstantExpression bound)
@@ -1109,5 +1122,12 @@ public class Emitter
             Console.WriteLine(instr);
         }
         Console.WriteLine($"-- END      '{func.Name}'");
+    }
+
+    private bool TryGetFunctionDef(Function fun, [NotNullWhen(true)] out MethodDefinition? methodDef)
+    {
+        if (_funcs.TryGetValue(fun, out methodDef))
+            return true;
+        return false;
     }
 }
