@@ -28,8 +28,6 @@ public abstract class Typ(TextLocation location) : ILocatable
             case (TString, TString):
             case (TVoid, TVoid):
                 return true;
-            case (TList aList, TList bList):
-                return TypEquals(aList.InnerType, bList.InnerType);
             case (TName an, TName bn):
                 return an.Name == bn.Name;
             case (TParameter parameter, TParameter otherParameter):
@@ -45,6 +43,8 @@ public abstract class Typ(TextLocation location) : ILocatable
         }
     }
 
+    private static TName ListType(TextLocation loc) => new("List", loc);
+
     // Difference between BadTyp and TError:
     //   BadType: is a bad parse
     //   TError : is a typing error ....
@@ -53,9 +53,10 @@ public abstract class Typ(TextLocation location) : ILocatable
     public static TVoid Void(TextLocation location) => new(location);
     public static TInt Int(TextLocation location) => new(location);
     public static TBool Bool(TextLocation location) => new(location);
-    public static TString String(TextLocation location) => new(location);
-    public static TList List(TextLocation location, Typ innerType) => new(location, innerType);
+    public static TString String(TextLocation location) => new(location); 
+    public static TApp List(TextLocation location, Typ innerType) => App(ListType(location), [innerType], location);
     public static TName Name(LocatableName name) => new(name.Name, name.Location);
+    public static TName Name(string name, TextLocation location) => new(name, location);
     public static TParameter Parameter(LocatableName name) => new(name);
     public static TParameter Parameter(string name, TextLocation location) => new(new LocatableName(name, location));
     public static TVar Var(int id, TextLocation location) => new(id, location);
@@ -81,7 +82,8 @@ public abstract class Typ(TextLocation location) : ILocatable
         public static readonly TBool Bool = new(TextLocation.EmptyFile);
         public static readonly TString String = new(TextLocation.EmptyFile);
         public static readonly TString TypString = String;
-        public static TList List(Typ innerType) => new(TextLocation.EmptyFile, innerType);
+        public static readonly TName ListName = ListType(TextLocation.EmptyFile);
+        public static TApp List(Typ innerType) => App(ListName, [innerType], TextLocation.EmptyFile);
         public static TName Name(string name) => new(name, TextLocation.EmptyFile);
         public static TParameter TypParameter(string name) => new(new LocatableName(name, TextLocation.EmptyFile));
         public static TFun Fun(Typ ret, IEnumerable<Typ> paramTypes) => new(ret, [..paramTypes], TextLocation.EmptyFile);

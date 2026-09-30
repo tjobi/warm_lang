@@ -465,9 +465,9 @@ public sealed class TypeChecker
                     {
                         _diag.ReportFeatureNotImplemented(access.Location, "method access without immediate call");   
                     }
-                    if (typeInfo.TypeParameters is {} ts && targetType is TApp or TList)
+                    if (typeInfo.TypeParameters is {} ts && targetType is TApp tapp)
                     {
-                        var typeArgs = targetType is TApp tapp ? tapp.TypeArguments : [((TList)targetType).InnerType];
+                        var typeArgs = tapp.TypeArguments;
                         var subs = ts.Zip(typeArgs, (tp, targ) => (tp.Name, targ)).ToDictionary();
                         var memberType = _context.SubstituteTypeParameters(memberInfo.Type, subs);
                         return new TypedMemberAccess(access, target, memberInfo, memberType);
@@ -905,9 +905,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
                 if (!Exists(tparam))
                     diag.ReportTypeNotFound(tparam, loc);
                 break;
-            case TList tlist:
-                CheckType(tlist.InnerType);
-                break;
             case TFun tfun:
                 foreach (var paramType in tfun.ParameterTypes)
                 {
@@ -965,16 +962,25 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
 
     public void PrepareBuiltinTypes()
     {
-        foreach (var (typ, members) in BuiltinTypesWithMembers.CreateMembersForBuiltins())
+        var builtins = BuiltinTypesWithMembers.CreateMembersForBuiltins();
+        //First register any names, so we can safely use 'GetFreeTypeParameters'
+        foreach (var (typ, _) in builtins)
         {
             var name = GetInternalTypeName(typ);
             if (_types.ContainsKey(name))
                 throw new Exception($"Built-in type '{name}' already exists in type context -- compiler bug!");
+            _types[name] = new TypeInfo(typ, []);
+        }
+
+        foreach (var (typ, members) in builtins)
+        {
+            var name = GetInternalTypeName(typ);
             var typeParameters = GetFreeTypeParameters(typ)
                                 .Select(t => Typ.Parameter(t, TextLocation.EmptyFile))
                                 .ToImmutableArray();
             var type = typeParameters.Length > 0 ? Typ.WithNoLocation.Name(name) : typ;
             var info = _types[name] = new TypeInfo(type, typeParameters);
+            
             foreach (var member in members.OfType<MemberField>())
                 if (!info.TryAddMember(member))
                     throw new Exception("Built-in member already exists in type context -- compiler bug!");
@@ -1005,9 +1011,8 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             TString => "string",
             TVoid => "void",
             TError => "error",
-            TName {Name: var n} => n,
-            TList => "List",
-            TApp { Type: var t} when TryGetNameOfTyp(t, out name) => name,
+            TName { Name: var n } => n,
+            TApp  { Type: var t } when TryGetNameOfTyp(t, out name) => name,
             _ => null
         };
         return name is not null;
@@ -1048,7 +1053,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             TParameter tp when TypeParameterExistsInScope(tp.Name) => [],
             TParameter tp => [tp.Name],
             TFun tf => [.. tf.ParameterTypes.SelectMany(GetFreeTypeParameters), .. GetFreeTypeParameters(tf.ReturnType)],
-            TList tl => GetFreeTypeParameters(tl.InnerType),
             TApp app => [.. GetFreeTypeParameters(app.Type), .. app.TypeArguments.SelectMany(GetFreeTypeParameters)],
             _ => throw new NotImplementedException($"GetFreeTypeVariables not implemented for type {t.GetType().Name}"),
         };
@@ -1116,7 +1120,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             TVoid => "void",
             TError => "error", BadTyp => "bad",
             TName tname => tname.Name,
-            TList => "List",
             TParameter tp => tp.Name,
             _ => null //TFun or TVar or BadType
         };
@@ -1136,8 +1139,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
                 return tname.Name;
             case TParameter tp:
                 return tp.Name;
-            case TList tl:
-                return $"List<{GetFullTypeName(tl.InnerType)}>";
             case TFun tfun:
                 var paramTypes = string.Join(", ", tfun.ParameterTypes.Select(GetFullTypeName));
                 return $"Func<{paramTypes}, {GetFullTypeName(tfun.ReturnType)}>";
@@ -1167,9 +1168,9 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
     public bool IsListTypeAndGetNested(Typ a, [NotNullWhen(true)] out Typ? nested)
     {
         nested = null;
-        if (a is TList tl)
-            return (nested = tl.InnerType) is not null;
-        return false;
+        if (a is TApp { Type: TName {Name: "List"}, TypeArguments: [var inner] })
+            nested = inner;
+        return nested is not null;
     }
 
     public bool EqualityAny(Typ a, params scoped Span<Typ> b)
@@ -1218,7 +1219,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         {
             TName tname => substitution.TryGetValue(tname.Name, out var subst) ? subst : tname,
             TParameter tp => substitution.TryGetValue(tp.Name, out var subst) ? subst : tp,
-            TList tl => Typ.List(tl.Location, SubstituteTypeParameters(tl.InnerType, substitution)),
             TFun tfun => Typ.Fun(
                 SubstituteTypeParameters(tfun.ReturnType, substitution),
                 [.. tfun.ParameterTypes.Select(pt => SubstituteTypeParameters(pt, substitution))],
@@ -1237,7 +1237,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
         {
             TName tname when TypeParameterExistsInScope(tname.Name) => Typ.Parameter(tname, tname.Location),
             TParameter tp when TypeParameterExistsInScope(tp.Name) => Typ.Parameter(tp.Name, tp.Location),
-            TList tl => Typ.List(tl.Location, SubstituteTypeParametersFromContext(tl.InnerType)),
             TFun tfun => Typ.Fun(
                 SubstituteTypeParametersFromContext(tfun.ReturnType),
                 [.. tfun.ParameterTypes.Select(SubstituteTypeParametersFromContext)],
@@ -1326,7 +1325,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
 
             func = new FunctionTypeApp(func, [..targs], [.. @params], memberType, func.Location);
             member = new MemberFunc(func, isBuiltin: mf.IsBuiltin);
-            
             return true;
             
         }
@@ -1350,9 +1348,6 @@ public class TypeContext(ErrorWarrningBag diag) : ITypeContext
             subs[p.Name] = actual;
             return true;
         }
-
-        if (pattern is TList pList && actual is TList aList)
-            return TryMatch(pList.InnerType, aList.InnerType, subs);
 
         if (pattern is TApp pApp && actual is TApp aApp)
         {

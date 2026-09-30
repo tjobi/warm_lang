@@ -63,15 +63,5 @@ public static class Factory
     {
         return new AccessExpression(new NameAccess.NameAccess(name));
     }
-
-    public static TList ListTyp(Typ elementType, TextLocation location)
-    {
-        return new TList(location, elementType);
-    }
-
-    public static TInt IntTyp(TextLocation location)
-    {
-        return new TInt(location);
-    }
     
 }

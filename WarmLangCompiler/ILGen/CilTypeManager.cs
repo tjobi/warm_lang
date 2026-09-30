@@ -78,13 +78,6 @@ public sealed class CilTypeManager
                 if (toCILType.TryGetValue(type, out var typeRef)) 
                     return typeRef;
                 throw new Exception($"Compiler bug - {nameof(TName)}('{n}') should have been added to toCILType before this point");
-            case TList l:
-                {
-                    var innerType = GetType(l.InnerType);
-                    var genericBase = GetType(EmitterTypHelpers.CILListBase);
-                    var instantiated = genericBase.MakeGenericInstanceType(innerType);
-                    return toCILType[type] = instantiated;
-                }
             case TApp tapp:
                 {
                     var genericBase = GetType(tapp.Type);
@@ -127,7 +120,6 @@ public sealed class CilTypeManager
         {
             TFun f => specializedType, // GetType(type : TFun) returns exactly Func<arg1, arg2,..., returnType> which is needed here
             TApp tapp => toCILType[tapp.Type], // this is equivalent to 'GenericTypeInfo gt => toCILType[gt.SpecializedFrom]'
-            TList => toCILType[EmitterTypHelpers.CILListBase],
             _ => toCILType[type]
         };
 

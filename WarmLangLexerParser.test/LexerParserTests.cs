@@ -12,7 +12,6 @@ using WarmLangAST;
 using WarmLangAST.Parsed.NameAccess;
 using FluentAssertions.Data;
 using TypeSyntaxInt = WarmLangAST.Typs.TInt;
-using TypeSyntaxList = WarmLangAST.Typs.TList;
 using TypeSyntaxString = WarmLangAST.Typs.TString;
 using TypeSyntaxNode = WarmLangAST.Typs.Typ;
 
@@ -690,9 +689,9 @@ x;
         var expected = MakeRoot(
             Factory.VarDeclaration(
                 MakeName("xs", new TextLocation(1, 7, length: 2)),
-                Factory.ListTyp(
-                    Factory.IntTyp(new TextLocation(1, 1, length: 3)),
-                    new TextLocation(1, 1, length: 3 + 2)
+                Typ.List(
+                    new TextLocation(1, 1, length: 3 + 2),
+                    Typ.Int(new TextLocation(1, 1, length: 3))
                 ),
                 Factory.ListLiteral(new TextLocation(1, 12), [], new TextLocation(1, 13))
             ),
