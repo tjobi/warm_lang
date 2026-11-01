@@ -17,9 +17,9 @@ public sealed class TypedIfStatement : TypedStatement
     public TypedStatement Then { get; }
     public TypedStatement? Else { get; }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedIfStatement(this);
+        return visitor.VisitTypedIfStatement(this);
     }
 
     public override string ToString() => $$$"""if {{{Condition}}} { {{{Then}}} } else { {{{Else}}} }""";

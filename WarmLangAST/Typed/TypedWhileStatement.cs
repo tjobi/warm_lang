@@ -21,9 +21,9 @@ public sealed class TypedWhileStatement : TypedStatement
     public TypedStatement Body { get; }
     public ImmutableArray<TypedExpression> Continue { get; }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedWhileStatement(this);
+        return visitor.VisitTypedWhileStatement(this);
     }
 
     public override string ToString()

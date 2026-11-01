@@ -75,9 +75,11 @@ public sealed class CilTypeManager
             case TInt or TBool or TString or TVoid:
                 return toCILType[type];
             case TName n:
-                if (toCILType.TryGetValue(type, out var typeRef)) 
-                    return typeRef;
-                throw new Exception($"Compiler bug - {nameof(TName)}('{n}') should have been added to toCILType before this point");
+                {
+                    if (toCILType.TryGetValue(type, out var typeRef)) 
+                        return typeRef;
+                    throw new Exception($"Compiler bug - {nameof(TName)}('{n}') should have been added to toCILType before this point");
+                }
             case TApp tapp:
                 {
                     var genericBase = GetType(tapp.Type);

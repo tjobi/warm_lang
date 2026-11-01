@@ -13,10 +13,10 @@ public class TypedExprStatement : TypedStatement
 
     public TypedExpression Expression { get; }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedExprStatement(this);
+        return visitor.VisitTypedExprStatement(this);
     }
 
-    public override string ToString() => $"({Expression};)";
+    public override string ToString() => $"{Expression};";
 }

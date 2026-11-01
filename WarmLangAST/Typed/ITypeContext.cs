@@ -24,8 +24,16 @@ public interface ITypeContext
     /// Important: For type applications this will find the type information of the generic type (the applied type), not the application.
     ///            Meaning: For a type MyType<int> it will try to find the information of MyType
     /// </summary>
-    /// <param name="a"></param>
+    /// <param name="typ"></param>
     /// <param name="info"></param>
     /// <returns></returns>
-    public bool TryGetType(Typ a, [NotNullWhen(true)] out TypeInfo? info);
+    public bool TryGetType(Typ typ, [NotNullWhen(true)] out TypeInfo? info);
+
+    public IMutableTypeContext CloneMutable();
+}
+
+public interface IMutableTypeContext : ITypeContext
+{
+    public bool TryAddType(TName typ, IList<TParameter>? tparams);
+    public bool TryAddMember(Typ owner, Member member);
 }

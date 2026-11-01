@@ -57,6 +57,10 @@ if(diagnostics.AnyError())
     return (int)ExitCodes.CompilationError;
 }
 
+typedProgram = new EliminateLocalFunctions(diagnostics, typedProgram).RewriteProgram();
+
+Console.WriteLine($"Eliminated local functions: {typedProgram}");
+
 typedProgram = new Lowerer(typedProgram).RewriteProgram();
 
 File.WriteAllText(outfile, string.Empty);

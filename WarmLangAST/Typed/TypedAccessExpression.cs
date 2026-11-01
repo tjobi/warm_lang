@@ -1,6 +1,7 @@
 using WarmLangAST.Typed;
 using WarmLangAST.Parsed;
 using WarmLangAST.Typs;
+using WarmLangAST.Typed.Utility;
 
 namespace WarmLangAST.Typed;
 
@@ -20,4 +21,8 @@ public sealed class TypedAccessExpression : TypedExpression
     { }
 
     public TypedAccess Access { get; }
+
+    public override T Accept<T>(ITypedVisitor<T> visitor) => visitor.VisitTypedAccessExpression(this);
+
+    public override string ToString() => Access.ToString();
 }

@@ -19,9 +19,9 @@ public sealed class TypedVarDeclaration : TypedStatement
 
     public Typ Type => Symbol.Type;
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedVarDeclaration(this);
+        return visitor.VisitTypedVarDeclaration(this);
     }
 
     public override string ToString() => $"({Type} {Symbol.Name} = {RightHandSide})";

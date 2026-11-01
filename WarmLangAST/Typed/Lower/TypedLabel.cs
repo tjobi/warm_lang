@@ -13,9 +13,9 @@ public sealed class TypedLabel : TypedStatement
 
     public Label Label { get; }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedLabel(this);
+        return visitor.VisitTypedLabel(this);
     }
 
     public override string ToString() => $"{Label}:";

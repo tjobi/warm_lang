@@ -22,5 +22,5 @@ public sealed class TypedFuncAccess : TypedAccess
     /// TODO: is really just an ugly closure ;(
     public TypedAccess? Target { get; } = null;
 
-    public override string ToString() => $"Access {Func}";
+    public override string ToString() => Func;
 }

@@ -5,5 +5,7 @@ public sealed class TypedNameAccess(ILocatable loc, Variable symbol) : TypedAcce
 {
     public Variable Var { get; } = symbol;
 
-    public override string ToString() => $"(NameAccess {Var})";
+    public TypedNameAccess(Variable symbol) : this(symbol.Location.AsLocatable(), symbol) { }
+
+    public override string ToString() => Var;
 }

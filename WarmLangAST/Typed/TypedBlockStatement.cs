@@ -15,9 +15,9 @@ public class TypedBlockStatement : TypedStatement
 
     public ImmutableArray<TypedStatement> Statements { get; }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedBlockStatement(this);
+        return visitor.VisitTypedBlockStatement(this);
     }
 
     public override string ToString()

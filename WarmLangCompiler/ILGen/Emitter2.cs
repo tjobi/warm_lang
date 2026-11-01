@@ -209,6 +209,7 @@ public class Emitter
 
         foreach (var (func, _) in program.Functions)
         {
+            if (func is Method) continue; //methods are emitted with their owner type
             EmitFunctionDeclaration(func);
         }
 
@@ -434,9 +435,21 @@ public class Emitter
             case TypedFuncTypeApplication app:
                 EmitTypeApplication(processor, app);
                 break;
+            case TypedMethodCall mCAll:
+                EmitMethodCall(processor, mCAll);
+                break;
             default:
                 throw new NotImplementedException($"{nameof(Emitter)} doesn't know '{expr} yet'");
         }
+    }
+
+    private void EmitMethodCall(ILProcessor processor, TypedMethodCall call)
+    {
+        EmitLoadAccess(processor, call.Target);
+        //Work-around since CLR needs to know the type of the field, we might have a generic type in these cases
+        //  we must specialise which type is returned from the ldfld instruction
+        // fieldReference = _cilTypeManager.GetSpecializedField(typeInfo, access.Type, fieldReference);
+        processor.Emit(OpCodes.Callvirt, _funcs[call.Method]);
     }
 
     private void EmitTypeApplication(ILProcessor processor, TypedFuncTypeApplication app)
@@ -449,7 +462,7 @@ public class Emitter
         {
             generic.GenericArguments.Add(CilTypeOf(typeParam));
         }
-        if (fun.SpecializedFrom.IsMemberFunc)
+        if (fun.SpecializedFrom is OwnedFunction)
         {
             throw new NotImplementedException($"{nameof(EmitTypeApplication)} - doesn't know how to emit applied methods yet");
         }
@@ -648,7 +661,7 @@ public class Emitter
 
     private void EmitUnaryExpression(ILProcessor processor, TypedUnaryExpression unary)
     {
-        EmitExpression(processor, unary.Left);
+        EmitExpression(processor, unary.Operand);
         switch (unary.Operator.Kind)
         {
             case TypedUnaryOperatorKind.UnaryPlus:
@@ -665,9 +678,9 @@ public class Emitter
                 var tmpVar = new VariableDefinition(type);
                 processor.Body.Variables.Add(tmpVar);
 
-                var length = _listMethods.Length(unary.Left.Type);
-                var remove = _listMethods.Remove(unary.Left.Type);
-                var subscr = _listMethods.Subscript(unary.Left.Type);
+                var length = _listMethods.Length(unary.Operand.Type);
+                var remove = _listMethods.Remove(unary.Operand.Type);
+                var subscr = _listMethods.Subscript(unary.Operand.Type);
 
                 processor.Emit(OpCodes.Dup);                            //Duplicate to be consumed by _listsubcript
                 processor.Emit(OpCodes.Dup);                            //Duplicate, consumed by _listLength
@@ -686,7 +699,7 @@ public class Emitter
                 processor.Emit(OpCodes.Ldloc, tmpVar);                  //leave value of removed on top of stack. 
                 break;
             default:
-                throw new NotImplementedException($"{nameof(EmitUnaryExpression)} doesn't know '{unary.Operator.Kind}' for type '{unary.Left.Type}'");
+                throw new NotImplementedException($"{nameof(EmitUnaryExpression)} doesn't know '{unary.Operator.Kind}' for type '{unary.Operand.Type}'");
         }
     }
 
@@ -807,6 +820,9 @@ public class Emitter
                 break;
             case TypedFuncAccess f:
                 EmitFunctionAccess(processor, f.Func, f.Type, f.Target);
+                break;
+            case TypedThisAcccess t:
+                processor.Emit(OpCodes.Ldarg_0);
                 break;
             default:
                 throw new NotImplementedException($"{nameof(EmitLoadAccess)} doesn't know how to emit access for '{acc}'");
@@ -1019,9 +1035,10 @@ public class Emitter
         throw new NotImplementedException($"{nameof(EmitTypeConvesionExpression)} didn't know how to handle conversion '{conv.Type}' to '{conv.Expression.Type}'");
     }
 
-    private void EmitFunctionDeclaration(Function func)
+    private void EmitFunctionDeclaration(Function func, bool isMethod = false)
     {
-        var funcDefintion = new MethodDefinition(func.Name, MethodAttributes.Static | MethodAttributes.Public, CilTypeOf(TypVoid));
+        var attributes = (!isMethod ? MethodAttributes.Static : 0) | MethodAttributes.Public ;
+        var funcDefintion = new MethodDefinition(func.Name, attributes, CilTypeOf(TypVoid));
 
         foreach (var typeParam in func.TypeParameters)
         {
@@ -1040,7 +1057,8 @@ public class Emitter
         }
         _cilTypeManager.PopGenericParameters(func.TypeParameters, funcDefintion);
         _funcs[func] = funcDefintion;
-        _program.Methods.Add(funcDefintion);
+        if (!isMethod) 
+            _program.Methods.Add(funcDefintion);
     }
 
     private void EmitTypeMembers(TName name, TypeInfo info)
@@ -1063,15 +1081,21 @@ public class Emitter
         var memberFields = new Dictionary<string, FieldReference>();
 
         _cilTypeManager.PushGenericParameters(info.TypeParameters, typeDef);
-        foreach (var (_, member) in info.Members)
+        foreach (var field in info.Members.Values.OfType<MemberField>())
         {
-            //TODO: Revisit when member functions can be declared on the type declaration
-            if (member is not MemberField f) continue;
-            var memberType = _cilTypeManager.GetType(member.Type);
-            var fieldDef = new FieldDefinition(f.Name, FIELD_ATTRIBUTES, memberType);
-            memberFields[member.Name] = fieldDef;
+            var memberType = _cilTypeManager.GetType(field.Type);
+            var fieldDef = new FieldDefinition(field.Name, FIELD_ATTRIBUTES, memberType);
+            memberFields[field.Name] = fieldDef;
             typeDef.Fields.Add(fieldDef);
         }
+
+        foreach (var method in info.Members.Values.OfType<MemberFunc>())
+        {
+            EmitFunctionDeclaration(method.Function, isMethod: true);
+            var methodDef = _funcs[method.Function];
+            typeDef.Methods.Add(methodDef);
+        }
+
         _cilTypeManager.PopGenericParameters(info.TypeParameters, typeDef);
         _typeInfoOf[name] = new WLTypeInformation(name, typeDef, ctor, memberFields);
 

@@ -1,4 +1,5 @@
 using WarmLangAST.Parsed;
+using WarmLangAST.Typed.Utility;
 using WarmLangAST.Typs;
 
 namespace WarmLangAST.Typed;
@@ -16,5 +17,7 @@ public abstract class TypedExpression : ILocatable
 
     public TextLocation Location => Node.Location;
 
-    public override string ToString() => Node.ToString();
+    public abstract override string ToString();
+
+    public abstract T Accept<T>(ITypedVisitor<T> visitor);
 }

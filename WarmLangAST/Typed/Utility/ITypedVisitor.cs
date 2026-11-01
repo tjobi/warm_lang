@@ -16,6 +16,7 @@ public interface ITypedVisitor<T>
     T VisitTypedConditionalGoto(TypedConditionalGoto conditionalGotoStmt);
     T VisitTypedGoto(TypedGoto gotoStmt);
     T VisitTypedLabel(TypedLabel labelStmt);
+    T VisitTypedNoop(TypedNoop noopStmt);
 
 
     // Expressions
@@ -24,10 +25,12 @@ public interface ITypedVisitor<T>
     T VisitTypedUnaryExpression(TypedUnaryExpression unaryExpr);
     T VisitTypedBinaryExpression(TypedBinaryExpression binaryExpr);
     T VisitTypedListInitExpression(TypedListExpression listInitExpr);
-    T VisitTypedConstExpression(TypedConstantExpression constExpr);
     T VisitTypedAssignmentExpression(TypedAssignmentExpression assignmentExpr);
     T VisitTypedObjectInitExpression(TypedObjectInitExpression objectInitExpr);
     T VisitTypedFuncTypeApplication(TypedFuncTypeApplication funcTypeApp);
     T VisitTypedLambdaExpression(TypedLambdaExpression lambdaExpr);
     T VisitTypedErrorExpression(TypedErrorExpression errorExpr);
+    T VisitTypedConstantExpression(TypedConstantExpression typedConstantExpression);
+    T VisitTypedTypeConversionExpression(TypedTypeConversionExpression typedTypeConversionExpression);
+    T VisitTypedMethodCall(TypedMethodCall typedMethodCall);
 }

@@ -8,10 +8,10 @@ public sealed class TypedErrorStatement : TypedStatement
     public TypedErrorStatement(StatementNode node)
     : base(node) { }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedErrorStatement(this);
+        return visitor.VisitTypedErrorStatement(this);
     }
 
-    public override string ToString() => $"Error ({NodeString()})";
+    public override string ToString() => $"Error({Node})";
 }

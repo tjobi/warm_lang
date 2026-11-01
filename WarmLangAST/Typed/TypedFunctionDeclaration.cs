@@ -13,9 +13,9 @@ public sealed class TypedFunctionDeclaration : TypedStatement
 
     public Function Func { get; }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedFunctionDeclaration(this);
+        return visitor.VisitTypedFunctionDeclaration(this);
     }
 
     public override string ToString() => $"(function {Func})";

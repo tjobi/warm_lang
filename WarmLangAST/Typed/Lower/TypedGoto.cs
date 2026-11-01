@@ -13,9 +13,9 @@ public sealed class TypedGoto : TypedStatement
 
     public Label Label { get; }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedGoto(this);
+        return visitor.VisitTypedGoto(this);
     }
 
     public override string ToString() => $"goto <{Label}>";

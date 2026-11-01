@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using WarmLangAST.Parsed;
+using WarmLangAST.Typed.Utility;
 using WarmLangAST.Typs;
 
 namespace WarmLangAST.Typed;
@@ -20,5 +21,10 @@ public sealed class TypedCallExpression : TypedExpression
     public Function? Function { get; }
     public ImmutableArray<TypedExpression> Arguments { get; }
 
-    public override string ToString() => $"(Call '{Target}'({string.Join(",", Arguments)}))";
+    public override T Accept<T>(ITypedVisitor<T> visitor)
+    {
+        return visitor.VisitTypedCallExpression(this);
+    }
+
+    public override string ToString() => $"({Target}({string.Join(",", Arguments)}))";
 }

@@ -12,7 +12,7 @@ public sealed class FunctionTypeApp : Function
     private static LocatableName FuncName(Function func, List<Typ> typeArgs, TextLocation location)
     {
         var sb = new StringBuilder();
-        if (func.OwnerType is {} owner)
+        if (func is Method {OwnerType: var owner})
         {
             sb.Append(owner);
             sb.Append('.');
@@ -33,7 +33,7 @@ public sealed class FunctionTypeApp : Function
                            TFun funcType,
                            TextLocation location)
     : base(FuncName(func, typeArguments, location), func.TypeParameters,
-           parameters, funcType, ownerType: func.OwnerType, isGlobal: func.IsGlobal)
+           parameters, funcType, isGlobal: func.IsGlobal)
     {
         TypeArguments = typeArguments;
         SpecializedFrom = func;

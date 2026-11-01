@@ -14,5 +14,5 @@ public sealed class TypedMemberAccess : TypedAccessWithTarget
 
     public Member Member { get; }
 
-    public override string ToString() => $"(MemberAccess {Target}.{Member})";
+    public override string ToString() => $"({Target}.{Member})";
 }

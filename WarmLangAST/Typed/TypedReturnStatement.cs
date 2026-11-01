@@ -17,9 +17,9 @@ public sealed class TypedReturnStatement : TypedStatement
 
     public TypedExpression? Expression { get; }
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedReturnStatement(this);
+        return visitor.VisitTypedReturnStatement(this);
     }
 
     public override string ToString() => "(return" + (Expression is not null ? " " + Expression : ")");

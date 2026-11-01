@@ -21,9 +21,9 @@ public sealed class TypedConditionalGoto : TypedStatement
 
     public bool FallsThroughTrueBranch => FallThroughBranch;
 
-    public override void Accept<T>(ITypedVisitor<T> visitor)
+    public override T Accept<T>(ITypedVisitor<T> visitor)
     {
-        visitor.VisitTypedConditionalGoto(this);
+        return visitor.VisitTypedConditionalGoto(this);
     }
 
     public override string ToString() => $"if {Condition} goto <{LabelTrue}>; else goto <{LabelFalse}>";

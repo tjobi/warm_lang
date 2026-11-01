@@ -1,5 +1,5 @@
-using WarmLangAST.Typed;
 using WarmLangAST.Parsed;
+using WarmLangAST.Typed.Utility;
 
 namespace WarmLangAST.Typed;
 
@@ -9,9 +9,19 @@ public sealed class TypedUnaryExpression : TypedExpression
     : base(node, op.Type)
     {
         Operator = op;
-        Left = left;
+        Operand = left;
     }
 
     public TypedUnaryOperator Operator { get; }
-    public TypedExpression Left { get; }
+    public TypedExpression Operand { get; }
+
+    public override T Accept<T>(ITypedVisitor<T> visitor)
+    {
+        return visitor.VisitTypedUnaryExpression(this);
+    }
+
+    public override string ToString()
+    {
+        return $"({Operator.Kind} {Operand})";
+    }
 }

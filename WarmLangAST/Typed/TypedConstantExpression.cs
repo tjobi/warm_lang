@@ -3,6 +3,7 @@ namespace WarmLangAST.Typed;
 using WarmLangAST.Typs;
 using WarmLangAST.Parsed;
 using WarmLangAST;
+using WarmLangAST.Typed.Utility;
 
 public class TypedConstantExpression : TypedExpression
 {
@@ -12,4 +13,11 @@ public class TypedConstantExpression : TypedExpression
     { 
         Constant = ce.Value;
     }
+
+    public override T Accept<T>(ITypedVisitor<T> visitor)
+    {
+        return visitor.VisitTypedConstantExpression(this);
+    }
+
+    public override string ToString() => Constant?.ToString() ?? "?null";
 }

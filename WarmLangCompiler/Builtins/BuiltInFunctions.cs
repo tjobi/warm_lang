@@ -20,10 +20,10 @@ public static class BuiltInFunctions
     public static readonly Function StrLen = CreateBuiltinFunction("strLen", Typs.Int, Parameter("s", Typs.String, 0));
 
     public static readonly Function StrItem = 
-        CreateBuiltinFunctionExtension(Typs.String, "__item", Typs.Int, [], Parameter("s", Typs.String, 0), Parameter("index", Typs.Int, 1));
+        CreateBuiltinExtensionFunction(Typs.String, "__item", Typs.Int, [], Parameter("s", Typs.String, 0), Parameter("index", Typs.Int, 1));
     
     public static readonly Function ListItem = //function List<T>.__item(List<T> list, int index) T
-        CreateBuiltinFunctionExtension(
+        CreateBuiltinExtensionFunction(
             Typs.List(Typs.TypParameter("T")), 
             "__item", 
             Typs.TypParameter("T"), 

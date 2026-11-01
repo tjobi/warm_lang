@@ -9,7 +9,7 @@ using TypeParameterList = IList<TParameter>;
 public sealed class FuncDeclaration : StatementNode //should it be a different thing entirely?
 {
     public Typ? OwnerType { get; }
-    public LocatableName NameToken { get; }
+    public LocatableName Name { get; }
     public TypeParameterList TypeParams { get; }
     public ParameterList Params { get; }
     public Typ? ReturnType { get; }
@@ -25,7 +25,7 @@ public sealed class FuncDeclaration : StatementNode //should it be a different t
     : base(TextLocation.FromTo(funcKeyword.Location, body.Location))
     {
         OwnerType = ownerType;
-        NameToken = nameToken;
+        Name = nameToken;
         TypeParams = typeParams;
         Params = parameters;
         ReturnType = returnType;
@@ -37,7 +37,7 @@ public sealed class FuncDeclaration : StatementNode //should it be a different t
         var sb = new StringBuilder();
         if(OwnerType is not null)
             sb.Append($"{OwnerType}.");
-        sb.Append(NameToken.Name);
+        sb.Append(Name.Name);
 
         if(TypeParams.Count > 0)
         {

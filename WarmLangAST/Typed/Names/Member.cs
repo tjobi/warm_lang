@@ -27,7 +27,7 @@ public sealed class MemberField : Member
     public MemberField(LocatableName name, Typ type, bool isReadOnly = false, bool isBuiltin = false)
     : base(type, name, isReadOnly, isBuiltin) { }
 
-    public override string ToString() => $"field({Type} {Name})";
+    public override string ToString() => Name;
 }
 
 public sealed class MemberFunc : Member
@@ -38,7 +38,7 @@ public sealed class MemberFunc : Member
         Function = function;
     }
 
-    public override string ToString() => $"memberFunc({Function})";
+    public override string ToString() => Name;
     
     public Function Function { get; }
 }
