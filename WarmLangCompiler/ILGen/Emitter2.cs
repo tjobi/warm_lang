@@ -13,12 +13,14 @@ using Mono.Cecil.Rocks;
 using WarmLangCompiler.Typed.Lower;
 using WarmLangAST;
 using System.Diagnostics.CodeAnalysis;
+using WarmLangUtility;
 
 namespace WarmLangCompiler.ILGen;
 
 public class Emitter
 {
     private readonly ErrorWarrningBag _diag;
+    private readonly ILogger _logger;
     private readonly bool _debug;
     private readonly TypedProgram _typedProgram;
 
@@ -47,15 +49,16 @@ public class Emitter
     private readonly ListMethodHelper _listMethods;
     private TypeReference CilTypeOf(Typ type) => _cilTypeManager.GetType(type);
 
-    public static void EmitProgram(string outfile, TypedProgram program, ErrorWarrningBag diag, bool debug = false)
+    public static void EmitProgram(string outfile, TypedProgram program, ErrorWarrningBag diag, ILogger logger, bool debug = false)
     {
-        var emitter = new Emitter(diag, program, debug);
+        var emitter = new Emitter(diag, logger, program, debug);
         emitter.EmitProgram(outfile, program);
     }
 
-    private Emitter(ErrorWarrningBag diag, TypedProgram program, bool debug = false)
+    private Emitter(ErrorWarrningBag diag, ILogger logger, TypedProgram program, bool debug = false)
     {
         _debug = debug;
+        _logger = logger;
         _diag = diag;
         _funcs = new();
         _bodyStateStack = new();
@@ -243,10 +246,26 @@ public class Emitter
 
         var thisState = new FunctionBodyState(func);
         _bodyStateStack.Push(thisState);
+
+        ICollection<TParameter>? methodOwnerTypeParams = null;
+        IGenericParameterProvider? methodOwnerType = null;
+        if (func is Method or FunctionTypeApp { SpecializedFrom: Method })
+        {
+            var method = func is FunctionTypeApp f ? (Method)f.SpecializedFrom : (Method) func;
+            if (_typeCtx.TryGetType(method.OwnerType, out var info) && info.HasTypeParameters)
+            {
+                _cilTypeManager.PushGenericParameters(
+                    methodOwnerTypeParams = info.TypeParameters, 
+                    methodOwnerType = CilTypeOf(method.OwnerType));
+            }
+        }
         
         _cilTypeManager.PushGenericParameters(func.TypeParameters, funcDefintion);
         EmitBlockStatement(ilProcessor, body);
         _cilTypeManager.PopGenericParameters(func.TypeParameters, funcDefintion);
+        if (methodOwnerType is not null) 
+            _cilTypeManager.PopGenericParameters(methodOwnerTypeParams, methodOwnerType);
+
 
         foreach (var (instrIdx, label) in thisState.AwaitingLabels)
         {
@@ -287,6 +306,7 @@ public class Emitter
             case TypedExprStatement expr:
                 EmitExprStatement(processor, expr);
                 break;
+            case TypedNoop: break;
             default:
                 throw new NotImplementedException($"{nameof(Emitter)} doesn't know '{statement} yet'");
         }
@@ -446,10 +466,13 @@ public class Emitter
     private void EmitMethodCall(ILProcessor processor, TypedMethodCall call)
     {
         EmitLoadAccess(processor, call.Target);
-        //Work-around since CLR needs to know the type of the field, we might have a generic type in these cases
-        //  we must specialise which type is returned from the ldfld instruction
-        // fieldReference = _cilTypeManager.GetSpecializedField(typeInfo, access.Type, fieldReference);
-        processor.Emit(OpCodes.Callvirt, _funcs[call.Method]);
+        MethodReference func;
+        if (call.Method is FunctionTypeApp {SpecializedFrom: var f}) //incase of a generic method then we must make type arguments explicit in CLR 
+            func = _cilTypeManager.GetSpecializedMethod(call.Target.Type, f.Name, f.Parameters.Length);
+        else 
+            func = _funcs[call.Method];
+            
+        processor.Emit(OpCodes.Callvirt, func);
     }
 
     private void EmitTypeApplication(ILProcessor processor, TypedFuncTypeApplication app)
@@ -1101,12 +1124,12 @@ public class Emitter
 
         if (_debug)
         {
-            Console.WriteLine($"-- TYPE '{name}<{string.Join(",", typeDef.GenericParameters)}>'");
+            _logger.Debug($"-- TYPE '{name}<{string.Join(",", typeDef.GenericParameters)}>'");
             foreach (var (_, fieldRef) in memberFields)
             {
-                Console.WriteLine($"  {fieldRef}");
+                _logger.Debug($"  {fieldRef}");
             }
-            Console.WriteLine("--  END");
+            _logger.Debug("--  END");
         }
     }
 
@@ -1134,22 +1157,20 @@ public class Emitter
     private void PrintFuncBody(Function func, ILProcessor ilProcessor)
     {
         var methodDef = _funcs[func];
-        Console.WriteLine($"-- FUNCTION '{func}' {(methodDef.HasThis ? "instance" : " ")} --");
+        _logger.Debug($"-- FUNCTION '{func}' {(methodDef.HasThis ? "instance" : " ")} --");
         foreach (var parameter in methodDef.Parameters)
         {
-            Console.Write("    ");
-            Console.WriteLine($"arg: {parameter.Index} - {parameter.ParameterType}");
+            _logger.Debug($"    arg: {parameter.Index} - {parameter.ParameterType}");
         }
         foreach (var variable in ilProcessor.Body.Variables)
         {
-            Console.Write("    ");
-            Console.WriteLine($"loc: {variable.Index} - {variable.VariableType}");
+            _logger.Debug($"    loc: {variable.Index} - {variable.VariableType}");
         }
         foreach (var instr in ilProcessor.Body.Instructions)
         {
-            Console.WriteLine(instr);
+            _logger.Debug(instr);
         }
-        Console.WriteLine($"-- END      '{func.Name}'");
+        _logger.Debug($"-- END      '{func.Name}'");
     }
 
     private bool TryGetFunctionDef(Function fun, [NotNullWhen(true)] out MethodDefinition? methodDef)

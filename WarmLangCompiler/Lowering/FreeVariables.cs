@@ -31,6 +31,8 @@ public class FreeVariables(Func<Function, TypedBlockStatement> bodyOf) : ITypedV
     {
         switch (acc)
         {
+            case TypedNameAccess n when n.Var.Type is TParameter p:
+                return ([n.Var], [p]);
             case TypedNameAccess n:
                 return ([n.Var], []);
             case TypedSubscriptAccess sub:

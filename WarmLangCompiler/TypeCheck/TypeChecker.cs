@@ -463,13 +463,13 @@ public sealed class TypeChecker
                     {
                         _diag.ReportFeatureNotImplemented(access.Location, "method access without immediate call");   
                     }
-                    if (typeInfo.TypeParameters is {} ts && targetType is TApp tapp)
-                    {
-                        var typeArgs = tapp.TypeArguments;
-                        var subs = ts.Zip(typeArgs, (tp, targ) => (tp.Name, targ)).ToDictionary();
-                        var memberType = _context.SubstituteTypeParameters(memberInfo.Type, subs);
-                        return new TypedMemberAccess(access, target, memberInfo, memberType);
-                    }
+                    // if (typeInfo.TypeParameters is {} ts && targetType is TApp tapp)
+                    // {
+                    //     var typeArgs = tapp.TypeArguments;
+                    //     var subs = ts.Zip(typeArgs, (tp, targ) => (tp.Name, targ)).ToDictionary();
+                    //     var memberType = _context.SubstituteTypeParameters(memberInfo.Type, subs);
+                    //     return new TypedMemberAccess(access, target, memberInfo, memberType);
+                    // }
                     //TODO: might have to do something for functions - and especially method captures
                     return new TypedMemberAccess(access, target, memberInfo);
                 }
@@ -513,8 +513,10 @@ public sealed class TypeChecker
         if (acc is TypedInvalidAccess || ftype is null)
             return new TypedErrorExpression(ce);
 
-        if (f is OwnedFunction { OwnerType: {} owner})
-            return TypeCheckMethodCall(ce, acc, f, ftype, owner);
+        if (f is OwnedFunction { OwnerType: {} owner1})
+            return TypeCheckMethodCall(ce, acc, f, ftype, owner1);
+        if (f is FunctionTypeApp {SpecializedFrom: OwnedFunction {OwnerType: {} owner2}})
+            return TypeCheckMethodCall(ce, acc, f, ftype, owner2);
 
         var argsCount = ftype.ParameterTypes.Count;
         if (argsCount != ce.Arguments.Count)
@@ -1289,7 +1291,7 @@ public class TypeContext(ErrorWarrningBag diag) : IMutableTypeContext
 
     public sealed record ExtensionMember(Typ OwnerType, Member Member);
 
-
+    public bool TryGetMember(Typ typ, Member needle, [NotNullWhen(true)] out Member? member) => TryGetMember(typ, needle.Name, out member);
     public bool TryGetMember(Typ typ, string memberName, [NotNullWhen(true)] out Member? member)
     {
         member = null;
@@ -1298,7 +1300,14 @@ public class TypeContext(ErrorWarrningBag diag) : IMutableTypeContext
         
         //Try to lookup 'name' as declared member
         if (info.TryGetMember(memberName, out member))
+        {
+            if (info.TypeParameters is {} ts && typ is TApp {TypeArguments: var targs})
+            {
+                var subs = ts.Zip(targs, (tp, targ) => (tp.Name, targ)).ToDictionary();
+                member = SpecializeMember(member, subs);
+            }
             return true;
+        }
 
         //Try to lookup 'name' as extension member
         var typName = GetInternalTypeName(typ);
@@ -1329,20 +1338,36 @@ public class TypeContext(ErrorWarrningBag diag) : IMutableTypeContext
             if (ext.Member is not MemberFunc mf)
                 throw new NotImplementedException($"Extension member '{ext.Member.Name}' is not a function - this is not implemented yet");
 
-            var memberType = (TFun) SubstituteTypeParameters(mf.Type, subs);
-            var func = mf.Function;
-            var @params = func.Parameters
-                              .Zip(memberType.ParameterTypes, (p, t) => new Parameter(p, t, p.Position));
-            var targs = func.TypeParameters
-                            .Where(tp => subs.ContainsKey(tp.Name))
-                            .Select(tp => subs[tp.Name]);
-
-            func = new FunctionTypeApp(func, [..targs], [.. @params], memberType, func.Location);
-            member = new MemberFunc(func, isBuiltin: mf.IsBuiltin);
+            member = SpecializeMember(mf, subs);
             return true;
             
         }
         return false;
+    }
+
+    private Member SpecializeMember(Member member, Dictionary<string, Typ> subs)
+    {
+        if (member is MemberFunc mf)
+        {
+            var memberType = (TFun) SubstituteTypeParameters(mf.Type, subs);
+            var func = mf.Function;
+            var @params = func.Parameters
+                            .Zip(memberType.ParameterTypes, (p, t) => new Parameter(p, t, p.Position));
+            var targs = func.TypeParameters
+                            .Where(tp => subs.ContainsKey(tp.Name))
+                            .Select(tp => subs[tp.Name])
+                            .ToList();
+            //TODO: what if targs is []?
+            func = new FunctionTypeApp(func, [..targs], [.. @params], memberType, func.Location);
+            return new MemberFunc(func, isBuiltin: mf.IsBuiltin);
+        }
+        else if (member is MemberField)
+        {
+            var memberType = SubstituteTypeParameters(member.Type, subs);
+            var name = LocatableName.Create(member.Name, member.Location);
+            return new MemberField(name, memberType, member.IsReadOnly, member.IsBuiltin);
+        }
+        return member;
     }
 
     private bool TryMatch(Typ pattern, Typ actual, out Dictionary<string, Typ> subs)

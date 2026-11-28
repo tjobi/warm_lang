@@ -5,12 +5,12 @@ using WarmLangAST.Parsed;
 using WarmLangUtility.ErrorReporting;
 using WarmLangCompiler.TypeCheck;
 using WarmLangCompiler.Lowering;
+using WarmLangUtility;
 
 var DEFAULT_PROGRAM = "SyntaxTest/test.wl";
 
-ParsedArgs? parsedArgs = ArgsParser.ParseArgs(args, DEFAULT_PROGRAM);
-if (parsedArgs is null) return (int)ExitCodes.InvalidArgs;
-ParsedArgs pArgs = parsedArgs.Value;
+if (ArgsParser.ParseArgs(args, DEFAULT_PROGRAM) is not ParsedArgs pArgs)
+    return (int)ExitCodes.InvalidArgs;
 
 var program = pArgs.Program;
 var outfile = pArgs.OutPath ?? Path.Combine(Directory.GetCurrentDirectory(), Path.GetFileName(program));
@@ -19,6 +19,7 @@ if(Path.GetExtension(outfile) != ".dll")
     outfile = Path.ChangeExtension(outfile, ".dll");
 }
 
+var logger = new ConsoleLogger(pArgs.HasDebugOptions);
 var diagnostics = new ErrorWarrningBag();
 var lexer = Lexer.FromFile(program, diagnostics);
 var tokens = lexer.Lex();
@@ -57,23 +58,20 @@ if(diagnostics.AnyError())
     return (int)ExitCodes.CompilationError;
 }
 
-typedProgram = new EliminateLocalFunctions(diagnostics, typedProgram).RewriteProgram();
-
-Console.WriteLine($"Eliminated local functions: {typedProgram}");
-
+typedProgram = new EliminateLocalFunctions(diagnostics, logger, typedProgram).RewriteProgram();
 typedProgram = new Lowerer(typedProgram).RewriteProgram();
 
 File.WriteAllText(outfile, string.Empty);
 
-Emitter.EmitProgram(outfile, typedProgram, diagnostics, debug: pArgs.EmitterDebug);
+Emitter.EmitProgram(outfile, typedProgram, diagnostics, logger, debug: pArgs.EmitterDebug);
 DisplayErrorsAndWarnings();
 if (diagnostics.AnyError())
 {
-    Console.WriteLine("Exitting...");
+    logger.Log("Exitting...");
     return (int)ExitCodes.CompilationError;
 }
 DefaultRuntimeConfig.Write(outfile);
-Console.WriteLine($"Compiled '{program}' to '{outfile}'");
+logger.Log($"Compiled '{program}' to '{outfile}'");
 return (int)ExitCodes.Success;
 
 
@@ -81,9 +79,7 @@ void DisplayErrorsAndWarnings()
 {
     foreach (var record in diagnostics)
     {
-        if (record.IsError) Console.ForegroundColor = ConsoleColor.Red;
-        else Console.ForegroundColor = ConsoleColor.Yellow;
-        Console.WriteLine(record);
+        if (record.IsError) logger.LogError(record);
+        else logger.LogWarning(record);
     }
-    Console.ResetColor();
 }

@@ -36,9 +36,10 @@ public record ReplaceEnv(FunReplaceEnv FunReplacements, Dictionary<Variable, Typ
     }
 }
 
-public sealed partial class EliminateLocalFunctions(ErrorWarrningBag diag, TypedProgram program)
+public sealed partial class EliminateLocalFunctions(ErrorWarrningBag diag, ILogger logger, TypedProgram program)
 {
     private ErrorWarrningBag Diag { get; } = diag;
+    private ILogger Logger { get; } = logger;
     private readonly FreeVariables freeVars = new(f => program.Functions[f]);
     private readonly Dictionary<Function, TypedBlockStatement> funcs = program.Functions.ToDictionary();
     private readonly HashSet<Function> toRemove = [];
@@ -123,11 +124,16 @@ public sealed partial class EliminateLocalFunctions(ErrorWarrningBag diag, Typed
 
 
     //TODO:
-    //  1. Consider the semantics of captured values ... could do lexical where the original x value is rewritten to be a cell
-    //     Where a cell is some 'type #x_cell = { value: int }' then any access to x is rewritten to be an access to the field '#x_cell.value'
+    //  1. Local functions that are converted to a closure - if the closure requires type parameters, we need to apply these to the invoke 
+    //     AND we need to get the correct field value. So if a closure is created a scope with some Free variable T, then we create closure<T>
+    //     and then when we read a value say closure.x, we need to make sure that the type of closure.x has the T from the closure type
+    //     similarly, we need to remember to apply invoke<T> when called it ... 
     //  2. Local functions with no free variables but free type parameters - fix signature by adding type params and changing each to apply enclosing parameters
     //  3. Check recursive functions, both with and without free variables
-    //  4. Local functions that are converted to a closure, do they correctly capture type parameters?
+    //  4. Sublcasses of 'Function' are hashed entirely on their name ... 
+    //     Either fix Function or fix the code here such that a fresh name is created when lifting a function
+    //  5. Consider the semantics of captured values ... could do lexical where the original x value is rewritten to be a cell
+    //     Where a cell is some 'type #x_cell = { value: int }' then any access to x is rewritten to be an access to the field '#x_cell.value'
     private TypedStatement RewriteLocalFunctionDelcaration(TypedFunctionDeclaration funDecl, ReplaceEnv replacements)
     {
         //Goal is to instead of declaration
@@ -159,23 +165,31 @@ public sealed partial class EliminateLocalFunctions(ErrorWarrningBag diag, Typed
         var closureType = Typ.Name(closureName, loc);
         if (!ctx.TryAddType(closureType, [.. fps]))
             throw new Exception($"Failed to add closure type {closureName} to type context");
+        Typ closureAppliedType = fps.Count == 0 ? closureType : Typ.App(closureType, fps, loc);
         var freeVarReads = new List<(MemberField, TypedExpression)>();
         var fvReplacements = new Dictionary<Variable, MemberField>();
         foreach (var fv in fvs)
         {
+            //Foreach free variable, create a member on the closure type.
+            //  Then to rewrite access to free variable, we create a map from free variable to their member.
+            //  Then in order to instantiate the closure, create an access to each fv and remember which field it should replace in 'freeVarReads'.
             var member = new MemberField(LocatableName.Create(fv.Name, loc), fv.Type);
             fvReplacements[fv] = member;
             ctx.TryAddMember(closureType, member);
 
+            //ctx.TryGetMember specializes the field - that might be necessary for reads.
+            if (!ctx.TryGetMember(closureAppliedType, member, out var m) || m is not MemberField mf)
+                throw new Exception();
+            
             var acc = new TypedAccessExpression(new ErrorExpression(loc), new TypedNameAccess(loc.AsLocatable(), fv));
-            freeVarReads.Add((member, acc));
+            freeVarReads.Add((mf, acc));
         }
         
         //Replace the existing function with a its lifted version, important to get the type parameters through
-        var closureParam = new Parameter(closureName, closureType, 0, loc);
+        var closureParam = new Parameter(closureName, closureAppliedType, 0, loc);
         var @params = fun.Parameters.Select(p => new Parameter(p.Name, p.Type, p.Position + 1, p.Location));
         var liftedName = $"##lifted_{liftedCounter++}_{fun.Name}";
-        var liftedType = Typ.Fun(fun.Type.ReturnType, [closureType, ..fun.Type.ParameterTypes], loc);
+        var liftedType = Typ.Fun(fun.Type.ReturnType, [closureAppliedType, ..fun.Type.ParameterTypes], loc);
         var lifted = new StaticFunction(
             LocatableName.Create(liftedName, loc),
             [..fps, ..fun.TypeParameters],
@@ -195,9 +209,15 @@ public sealed partial class EliminateLocalFunctions(ErrorWarrningBag diag, Typed
         var dummyExpr = new ErrorExpression(loc);
         var callArgs = invoke.Parameters.Select(p => new TypedAccessExpression(dummyExpr, new TypedNameAccess(p))).ToImmutableArray();
         var closureAcc = new TypedAccessExpression(dummyExpr, new TypedThisAcccess(dummyExpr, closureType));
+
+        //invoke must call lifted, but if lifted takes type parameters, these must be applied. 
+        Function liftedApplied = lifted;
+        if (lifted.TypeParameters.Length > 0)
+            liftedApplied = new FunctionTypeApp(lifted, [..lifted.TypeParameters], lifted.Parameters, lifted.Type, loc);
+        
         var invokeBody = new TypedBlockStatement(funDecl.Node, [new TypedReturnStatement(funDecl.Node,
             new TypedCallExpression(dummyExpr, 
-                new TypedFuncAccess(funDecl.Node, lifted), lifted,
+                new TypedFuncAccess(funDecl.Node, liftedApplied), liftedApplied,
                 [/* ld_arg0 */closureAcc, ..callArgs],
                 fun.ReturnType
             ))
@@ -206,14 +226,17 @@ public sealed partial class EliminateLocalFunctions(ErrorWarrningBag diag, Typed
 
         var invokeMember = new MemberFunc(invoke);
         ctx.TryAddMember(closureType, invokeMember);
+        if (!ctx.TryGetMember(closureAppliedType, invokeMember, out var si) || si is not MemberFunc specInvoke)
+            throw new Exception();
+        invokeMember = specInvoke;
 
         //Now replace function decl with a variable declaration of the closure and replace any use of the function with a call to the invoke method of the closure
-        var var = new LocalVariable("#" + fun.Name, closureType, loc);
+        var var = new LocalVariable("#" + fun.Name, closureAppliedType, loc);
         var closureVar = new TypedVarDeclaration(funDecl.Node, var, 
             new TypedObjectInitExpression(
                 new ErrorExpression(TextLocation.EmptyFile), 
-                Typ.App(closureType, fps, loc), 
-                freeVarReads.ToImmutableArray()
+                closureAppliedType,
+                [.. freeVarReads]
             )
         );
 
@@ -223,11 +246,13 @@ public sealed partial class EliminateLocalFunctions(ErrorWarrningBag diag, Typed
         var bodyReplacementEnv = new ReplaceEnv();
         foreach (var (fv, member) in fvReplacements)
         {
+            //TODO: here we just copy the type of the free variable, but if that type is a type parameter, we must substitute... 
             var acc = new TypedMemberAccess(loc.AsLocatable(), closureParamAcc, member, fv.Type);
             bodyReplacementEnv.TryAdd(fv, acc);
         }
         funcs[lifted] = RewriteBlock(body, bodyReplacementEnv);
         
+        //TOOD: adding invokemember directly is not enough when there are free type parameters!
         if (!replacements.TryAdd(fun, (var, invokeMember)))
             throw new Exception($"Failed to add replacement for function {fun.Name} to replacement dictionary");
         toRemove.Add(fun);

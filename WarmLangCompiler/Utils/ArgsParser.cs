@@ -20,6 +20,7 @@ public readonly record struct ParsedArgs(
     public bool LexerDebug => (Options & CompilerOptions.LexerDebug) != 0;
     public bool BinderDebug => (Options & CompilerOptions.BinderDebug) != 0;
     public bool EmitterDebug => (Options & CompilerOptions.EmitterDebug) != 0;
+    public bool HasDebugOptions => ParserDebug || LexerDebug || BinderDebug || EmitterDebug;
 }
 
 public static class ArgsParser

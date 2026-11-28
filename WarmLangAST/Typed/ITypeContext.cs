@@ -29,6 +29,18 @@ public interface ITypeContext
     /// <returns></returns>
     public bool TryGetType(Typ typ, [NotNullWhen(true)] out TypeInfo? info);
 
+    /// <summary>
+    /// Tries to get the member of a type. If succesful [true] is returned and the out parameter member is set. 
+    /// The type of the member will additonally have been applied to match that of the input [typ] if necessary, say you do 'l.nth(2)' on 'l : List<int>'
+    /// where 'nth' is defined on the generic List<T>, then you will get 'nth : Func<List<int>, int, int>'.
+    /// </summary>
+    /// <param name="typ">The type whose member to search for</param>
+    /// <param name="memberName">Name of the member to search for as a string</param>
+    /// <param name="member">The member that was found or null if no such member was found. This will be applied with type arguments of [typ].</param>
+    /// <returns></returns>
+    public bool TryGetMember(Typ typ, string memberName, [NotNullWhen(true)] out Member? member);
+    public bool TryGetMember(Typ typ, Member needle, [NotNullWhen(true)] out Member? member);
+
     public IMutableTypeContext CloneMutable();
 }
 
